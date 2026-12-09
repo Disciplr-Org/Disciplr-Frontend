@@ -37,7 +37,8 @@ describe("toVault defensive conversion", () => {
     const vault = toVault({ ...valid, amount: "abc" });
 
     expect(vault.amount).toBe(0);
-    expect({ ...vault, amount: baseline.amount }).toEqual(baseline);
+    expect(vault.rawAmount).toBe("abc");
+    expect({ ...vault, amount: baseline.amount, rawAmount: baseline.rawAmount }).toEqual(baseline);
     expect(warnSpy).toHaveBeenCalledTimes(1);
     expect(warnSpy).toHaveBeenCalledWith(
       expect.stringContaining(valid.id),
