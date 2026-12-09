@@ -40,7 +40,8 @@ describe("Message", () => {
         <Message {...defaultProps} message={null as never} />,
       );
 
-      const preview = container.querySelector("p.text-sm.text-\\[\\#667589\\]");
+      const preview = container.querySelector("h2 + p.text-sm");
+      expect(preview).not.toBeNull();
       expect(preview).toHaveTextContent("");
     });
   });
