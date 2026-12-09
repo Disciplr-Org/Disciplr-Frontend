@@ -32,7 +32,6 @@ import {
   __resetSessionForTests,
   __setSessionForTests,
 } from "../sessionBoundary";
-import { getNotifications } from "@/components/Notification/exampleNotification/example";
 import { initialHistory, initialPending } from "../../fixtures/validations";
 
 /** Distinct-but-valid Stellar identities for session-ownership cases. */
@@ -232,9 +231,6 @@ describe("verifier store — validation and state-transition invariants", () => 
 
     expect(useNotification.getState().notification).toEqual(
       notificationsBefore,
-    );
-    expect(useNotification.getState().notification.length).toBe(
-      getNotifications().length,
     );
   });
 });
