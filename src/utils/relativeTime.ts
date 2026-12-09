@@ -31,7 +31,5 @@ export function formatRelativeTime(
     return "Invalid date";
   }
   return result;
-  const rtf = new Intl.RelativeTimeFormat(_locale, { numeric: "always" });
-  return dateObj.toLocaleDateString(_locale, {
 }
 
