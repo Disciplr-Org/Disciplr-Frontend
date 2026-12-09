@@ -67,7 +67,11 @@ describe("API resilience (fetchWithPolicy & request)", () => {
       .mockResolvedValueOnce(jsonResponse({ data: [] }, 200));
     vi.stubGlobal("fetch", fetchMock);
 
-    const reportSpy = vi.spyOn(useConnectivityStore.getState(), "reportApiFailure");
+    // Stubbed: the real action starts the /health backoff loop, which never
+    // settles against a mocked always-failing fetch under fake timers.
+    const reportSpy = vi
+      .spyOn(useConnectivityStore.getState(), "reportApiFailure")
+      .mockImplementation(() => {});
 
     const promise = apiListVaults();
     await vi.runAllTimersAsync();
@@ -179,7 +183,11 @@ describe("API resilience (fetchWithPolicy & request)", () => {
       .mockResolvedValue(jsonResponse({ error: "unavailable" }, 503));
     vi.stubGlobal("fetch", fetchMock);
 
-    const reportSpy = vi.spyOn(useConnectivityStore.getState(), "reportApiFailure");
+    // Stubbed: the real action starts the /health backoff loop, which never
+    // settles against a mocked always-failing fetch under fake timers.
+    const reportSpy = vi
+      .spyOn(useConnectivityStore.getState(), "reportApiFailure")
+      .mockImplementation(() => {});
     const controller = new AbortController();
 
     const promise = apiListVaults(undefined, controller.signal);
@@ -207,7 +215,11 @@ describe("API resilience (fetchWithPolicy & request)", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    const reportSpy = vi.spyOn(useConnectivityStore.getState(), "reportApiFailure");
+    // Stubbed: the real action starts the /health backoff loop, which never
+    // settles against a mocked always-failing fetch under fake timers.
+    const reportSpy = vi
+      .spyOn(useConnectivityStore.getState(), "reportApiFailure")
+      .mockImplementation(() => {});
 
     const promise = apiListVaults();
     const rejection = expect(promise).rejects.toSatisfy((err: unknown) => {
@@ -255,7 +267,11 @@ describe("API resilience (fetchWithPolicy & request)", () => {
       .mockImplementation(async () => jsonResponse({ error: "unavailable" }, 503));
     vi.stubGlobal("fetch", fetchMock);
 
-    const reportSpy = vi.spyOn(useConnectivityStore.getState(), "reportApiFailure");
+    // Stubbed: the real action starts the /health backoff loop, which never
+    // settles against a mocked always-failing fetch under fake timers.
+    const reportSpy = vi
+      .spyOn(useConnectivityStore.getState(), "reportApiFailure")
+      .mockImplementation(() => {});
 
     const promise = apiListVaults();
     const rejection = expect(promise).rejects.toMatchObject({
