@@ -71,8 +71,9 @@ describe("api request()", () => {
     expect(reportApiFailureSpy).not.toHaveBeenCalled();
   });
 
+  // GETs retry on 5xx (fetchWithPolicy), so every attempt must see the same response.
   it("reports failure with status 500 on 500 response and 503 on 503 response", async () => {
-    fetchMock.mockResolvedValueOnce({
+    fetchMock.mockResolvedValue({
       ok: false,
       status: 500,
       json: () => Promise.resolve({ error: "internal error" }),
@@ -86,7 +87,7 @@ describe("api request()", () => {
 
     reportApiFailureSpy.mockClear();
 
-    fetchMock.mockResolvedValueOnce({
+    fetchMock.mockResolvedValue({
       ok: false,
       status: 503,
       json: () => Promise.resolve({ error: "down" }),
@@ -136,7 +137,7 @@ describe("api request()", () => {
   });
 
   it("falls back to 'HTTP <status>' when error body is non-JSON", async () => {
-    fetchMock.mockResolvedValueOnce({
+    fetchMock.mockResolvedValue({
       ok: false,
       status: 502,
       json: () => Promise.reject(new SyntaxError("Unexpected token < in JSON")),
