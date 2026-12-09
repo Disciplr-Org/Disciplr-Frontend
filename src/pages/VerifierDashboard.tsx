@@ -87,7 +87,7 @@ export default function VerifierDashboard() {
         <Link
           to="/verifier/queue"
           className="px-6 py-3 font-medium rounded transition focus-visible:outline focus-visible:outline-[var(--focus-ring-width)] focus-visible:outline-offset-[var(--focus-ring-offset)] focus-visible:outline-[var(--focus-ring-color)]"
-          style={{ background: 'var(--accent)', color: 'white', textDecoration: 'none', display: 'inline-block' }}
+          style={{ background: 'var(--accent)', color: 'var(--accent-fg)', textDecoration: 'none', display: 'inline-block' }}
         >
           View Pending Queue
         </Link>

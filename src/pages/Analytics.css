@@ -226,22 +226,22 @@
   gap: 0.15rem;
 }
 
-/* ── Colour helpers (resolve to the chart palette tokens) ──────────────── */
+/* ── Colour helpers (text-safe semantic tokens; chart palette fails AA as text) */
 
 .an-text-success {
-  color: var(--color-chart-categorical-1);
+  color: var(--success-text);
 }
 
 .an-text-failed {
-  color: var(--color-chart-categorical-5);
+  color: var(--danger-text);
 }
 
 .an-text-comparison {
-  color: var(--color-chart-categorical-2);
+  color: var(--muted);
 }
 
 .an-text-warning {
-  color: var(--color-chart-categorical-3);
+  color: var(--warning-text);
 }
 
 .an-text-muted {
@@ -500,7 +500,7 @@
 
 .enterprise-badge {
   font-size: 0.7rem;
-  background: var(--color-chart-categorical-3);
+  background: var(--warning-text);
   color: var(--bg);
   padding: 0.15rem 0.5rem;
   border-radius: 999px;
@@ -541,7 +541,7 @@
 }
 
 .enterprise-upgrade-btn {
-  background: var(--color-chart-categorical-3);
+  background: var(--warning-text);
   color: var(--bg);
   border: none;
   padding: 0.55rem 1.25rem;

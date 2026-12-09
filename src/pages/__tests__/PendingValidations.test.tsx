@@ -244,7 +244,7 @@ describe('PendingValidations URL-synced view', () => {
     it('exports all visible rows in current sort order with pending-validations.csv filename', () => {
       renderPage();
       const exportButton = screen.getByRole('button', {
-        name: /Export filtered pending validations as CSV/i,
+        name: /Export CSV of filtered pending validations/i,
       });
       expect(exportButton).not.toBeDisabled();
 
@@ -267,7 +267,7 @@ describe('PendingValidations URL-synced view', () => {
       renderPage();
       fireEvent.click(screen.getByRole('button', { name: /Sort direction:/i }));
       fireEvent.click(
-        screen.getByRole('button', { name: /Export filtered pending validations as CSV/i }),
+        screen.getByRole('button', { name: /Export CSV of filtered pending validations/i }),
       );
 
       expect(mockDownloadCsv).toHaveBeenCalledTimes(1);
@@ -288,7 +288,7 @@ describe('PendingValidations URL-synced view', () => {
       fireEvent.change(milestoneSelect, { target: { value: 'Phase 1' } });
 
       fireEvent.click(
-        screen.getByRole('button', { name: /Export filtered pending validations as CSV/i }),
+        screen.getByRole('button', { name: /Export CSV of filtered pending validations/i }),
       );
 
       expect(mockDownloadCsv).toHaveBeenCalledTimes(1);
@@ -307,7 +307,7 @@ describe('PendingValidations URL-synced view', () => {
       fireEvent.change(searchInput, { target: { value: 'NonExistentVault' } });
 
       const exportButton = screen.getByRole('button', {
-        name: /Export filtered pending validations as CSV/i,
+        name: /Export CSV of filtered pending validations/i,
       });
       expect(exportButton).toBeDisabled();
 
@@ -320,7 +320,7 @@ describe('PendingValidations URL-synced view', () => {
       renderPage();
 
       const exportButton = screen.getByRole('button', {
-        name: /Export filtered pending validations as CSV/i,
+        name: /Export CSV of filtered pending validations/i,
       });
       expect(exportButton).toBeDisabled();
 

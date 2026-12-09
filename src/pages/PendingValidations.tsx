@@ -335,7 +335,7 @@ export default function PendingValidations() {
         <div className="flex flex-col gap-1 self-end">
           <button
             type="button"
-            aria-label="Export filtered pending validations as CSV"
+            aria-label="Export CSV of filtered pending validations"
             disabled={sortedValidations.length === 0}
             onClick={() => downloadCsv(toCsv(sortedValidations), 'pending-validations.csv')}
             className="disabled:opacity-40 disabled:cursor-not-allowed"
