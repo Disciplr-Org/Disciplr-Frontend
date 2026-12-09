@@ -8,16 +8,16 @@ export const howVerificationWorksArticle: HelpArticle = {
   keywords: ['verifier', 'verification', 'proof', 'queue', 'referee', 'validate'],
   body: `Disciplr uses an on-chain verification model to guarantee that goals are met fairly without unilateral control.
 
-### 1. Submitting Proof
+## 1. Submitting Proof
 Once your goal is reached, submit evidence through the vault detail page. Proof can include:
 - API attestation links (e.g., GitHub PRs, Strava activities, WakaTime logs)
 - Cryptographic hash references
 - Supporting documentation uploads
 
-### 2. Verifier Queue
+## 2. Verifier Queue
 Designated verifiers monitor their pending queue at \`/verifier/queue\`. They review the evidence against the objective criteria established at vault creation.
 
-### 3. Signing the Attestation
+## 3. Signing the Attestation
 When the verifier approves the submission:
 - The verifier signs an attestation transaction.
 - The smart contract verifies the verifier's signature.
