@@ -59,6 +59,7 @@ export default function Home() {
   const { address, status, isDemo, connectDemo } = useWallet()
   const navigate = useNavigate()
   const t = useT()
+  const isConnected = isDemo || (status === 'connected' && Boolean(address))
 
   return (
     <div style={{ maxWidth: '1200px', margin: '0 auto', padding: 'var(--spacing-4)' }}>
@@ -74,19 +75,23 @@ export default function Home() {
           {t('home.hero.subtitle')}
         </Text>
         <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--spacing-4)', flexWrap: 'wrap', marginBottom: 'var(--spacing-4)' }}>
-          <Link
-            to={PRIMARY_CTA_PATH}
-            style={{
-              backgroundColor: 'var(--accent)',
-              color: 'var(--accent-fg)',
-              padding: 'var(--spacing-2) var(--spacing-4)',
-              borderRadius: 'var(--radius)',
-              textDecoration: 'none',
-              fontWeight: 600,
-            }}
-          >
-            {t('home.hero.primaryCta')}
-          </Link>
+          {isConnected ? (
+            <Link
+              to={PRIMARY_CTA_PATH}
+              style={{
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
+                padding: 'var(--spacing-2) var(--spacing-4)',
+                borderRadius: 'var(--radius)',
+                textDecoration: 'none',
+                fontWeight: 600,
+              }}
+            >
+              {t('home.hero.primaryCta')}
+            </Link>
+          ) : (
+            <WalletConnectButton />
+          )}
           <button
             type="button"
             onClick={() => {
@@ -211,12 +216,12 @@ export default function Home() {
       </section>
 
       {/* Final CTA */}
-          {t('home.finalCta.title')}
       <section style={{ textAlign: 'center', padding: 'var(--spacing-8)', background: 'var(--accent)', color: 'var(--accent-fg)', borderRadius: 'var(--radius)' }}>
         <Text role="title" as="h2" style={{ marginBottom: 'var(--spacing-4)', color: 'var(--accent-fg)' }}>
+          {t('home.finalCta.title')}
         </Text>
-          {t('home.finalCta.subtitle')}
         <Text role="body" as="p" style={{ marginBottom: 'var(--spacing-6)' }}>
+          {t('home.finalCta.subtitle')}
         </Text>
         <WalletConnectButton />
       </section>
