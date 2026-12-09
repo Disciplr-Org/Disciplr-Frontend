@@ -255,6 +255,7 @@ export default function Notification() {
                       value={currentFilterReadSeletion}
                       name="filter_by_read"
                       id="read"
+                      aria-label="Filter by read status"
                     >
                       <option value="all">All</option>
                       <option value="0">Unread</option>
@@ -267,6 +268,7 @@ export default function Notification() {
                       value={currentFilterTypeSeletion}
                       name="filter_by_type"
                       id="type"
+                      aria-label="Filter by category"
                     >
                       <option value="all">All</option>
                       <option value="vault">Vault</option>

@@ -14,7 +14,7 @@ test.describe('Notifications filtering and clear-all journey', () => {
     await expect(filterButton).toBeVisible();
     await filterButton.click();
 
-    const readStatusSelect = page.getByRole('combobox').first();
+    const readStatusSelect = page.getByRole('combobox', { name: /filter by read status/i });
     await expect(readStatusSelect).toBeVisible();
     await readStatusSelect.selectOption('0');
 
@@ -35,6 +35,6 @@ test.describe('Notifications filtering and clear-all journey', () => {
     await expect(dialog).not.toBeVisible();
 
     // Empty state is visible after clearing all notifications
-    await expect(page.getByText('No notifications found.')).toBeVisible();
+    await expect(page.getByText('No notifications found.', { exact: true })).toBeVisible();
   });
 });
