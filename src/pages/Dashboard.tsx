@@ -1,8 +1,8 @@
-import { useMemo } from "react";
+import { useMemo, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import ActivityFeed from "../components/ActivityFeed";
 import SuccessChart from "../components/SuccessChart";
-import SummaryCards from "../components/SummaryCards";
+import { SummaryCard } from "../components/SummaryCards";
 import { Text } from "../components/Text";
 import UpcomingDeadlines from "../components/UpcomingDeadlines";
 import VaultCard from "../components/VaultCard";
@@ -10,82 +10,22 @@ import { useWallet } from "../context/WalletContext";
 import { useDashboardData } from "../hooks/useDashboardData";
 import { getAtRiskVaults } from "../utils/atRiskVaults";
 import * as dashboardUtils from "../utils/dashboard";
-import type { VaultPreview, Activity, Deadline } from "../utils/dashboard";
-import type { Milestone, Vault, VaultStatus } from "../types/vault";
-import {
-  isValidVaultRouteId,
-  isNonEmptyString,
-  isVaultStatus,
-  isPositiveAmount,
-  isValidCurrency,
-  isValidIsoTimestamp,
-} from "../utils/vaultState";
-import { logger } from "../utils/logger";
-import { vaultProgressPct } from "../utils/vaultLifecycle";
-import { validateVaultPreview, sanitizeActivity } from "../utils/dashboardValidation";
-
-// ── Mock Data ─────────────────────────────────────────────────────────────────
-// Seed data lives in src/fixtures/dashboard.ts. VAULTS are loaded async from
-// vaultService (see Dashboard component below).
-import { ACTIVITY, DEADLINES, CHART_DATA } from "../fixtures/dashboard";
-import {
-  listVaults,
-  getStats,
-  listTransactionsForVaults,
-} from "../services/vaultService";
-import { isApiEnabled, type ApiStats } from "../services/api";
-import {
-  mergeUserVaults,
-  deriveActivity,
-  deriveDeadlines,
-  sortActiveFirst,
-} from "../utils/dashboardDerive";
-import { useOnRecovered } from "../hooks/useOnRecovered";
+import type { VaultPreview } from "../utils/dashboard";
+import { sanitizeActivity } from "../utils/dashboardValidation";
 import { useT } from "../i18n";
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+// ── Styles ────────────────────────────────────────────────────────────────────
 
+const CARD_STYLE: CSSProperties = {
+  background: "var(--surface)",
+  border: "1px solid var(--border)",
+  borderRadius: "var(--radius)",
+};
 
-/**
- * Invariant: only vaults whose preview passes validation are rendered.
- * Invalid entries are dropped and logged (no sensitive fields) so that
- * malformed upstream data cannot produce inconsistent summaries or cards.
- */
-function toSafePreviews(loaded: Vault[]): VaultPreview[] {
-  const safe: VaultPreview[] = [];
-  for (const v of loaded) {
-    const preview: VaultPreview = {
-      id: v.id,
-      name: v.name,
-      amount: v.amount,
-      currency: v.currency,
-      status: v.status as VaultStatus,
-      deadline: v.deadline,
-      progressPct: vaultProgressPct(v),
-    };
-    const result = validateVaultPreview(preview);
-    if (result.ok) {
-      safe.push(preview);
-    } else {
-      logger.warn("[Dashboard] dropped invalid vault preview", {
-        id: v.id,
-        reason: result.reason,
-      });
-    }
-  }
-  return safe;
-}
-
-const ACTIVITY_CFG: Record<
-  Activity["type"],
-  { label: string; icon: string; color: string }
-> = {
-  created: { label: "Vault created", icon: "＋", color: "var(--accent)" },
-  validated: {
-    label: "Milestone validated",
-    icon: "✓",
-    color: "var(--success)",
-  },
+const COL_STACK_STYLE: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  gap: "1.25rem",
 };
 
 function SectionHeader({
@@ -403,84 +343,7 @@ export default function Dashboard() {
           </div>
 
           {/* Recent Activity */}
-          <div
-            style={{
-              background: "var(--surface)",
-              border: "1px solid var(--border)",
-              borderRadius: "var(--radius)",
-              padding: "1.25rem",
-            }}
-          >
-            <SectionHeader title={t("dashboard.recentActivity.title")} />
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: "0.5rem",
-              }}
-            >
-              {memoizedActivity.map((a) => {
-                const cfg = activityConfig(a.type);
-                return (
-                  <div
-                    key={a.id}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "0.75rem",
-                      padding: "0.5rem 0",
-                      borderBottom: "1px solid var(--border)",
-                    }}
-                  >
-                    <span
-                      style={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: "50%",
-                        flexShrink: 0,
-                        background: "var(--bg)",
-                        border: `1px solid var(--border)`,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        color: cfg.color,
-                        fontSize: 13,
-                        fontWeight: 700,
-                      }}
-                    >
-                      {cfg.icon}
-                    </span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <Text role="caption" as="div" style={{ fontWeight: 600 }}>
-                        {cfg.label} ·{" "}
-                        <span
-                          style={{ color: "var(--muted)", fontWeight: 400 }}
-                        >
-                          {a.vault}
-                        </span>
-                      </Text>
-                      {a.formattedAmount != null && (
-                        <Text
-                          role="caption"
-                          as="div"
-                          style={{ color: "var(--muted)" }}
-                        >
-                          {a.formattedAmount}
-                        </Text>
-                      )}
-                    </div>
-                    <Text
-                      role="caption"
-                      as="span"
-                      style={{ color: "var(--muted)", whiteSpace: "nowrap" }}
-                    >
-                      {a.relativeTime}
-                    </Text>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          <ActivityFeed activity={memoizedActivity} />
         </div>
 
         {/* Right sidebar */}
