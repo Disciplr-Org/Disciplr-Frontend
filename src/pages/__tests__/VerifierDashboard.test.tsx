@@ -115,7 +115,7 @@ describe('VerifierDashboard page', () => {
     expect(screen.getByText('Alpha Vault')).toBeInTheDocument();
     expect(screen.getByText(/\(urgent\)/i)).toBeInTheDocument();
 
-    const reviewLink = screen.getByRole('link', { name: /review alpha vault/i });
+    const reviewLink = screen.getByRole('link', { name: /review now: alpha vault/i });
     expect(reviewLink).toHaveAttribute('href', '/verifier/queue/task-1');
   });
 
