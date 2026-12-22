@@ -83,4 +83,33 @@ describe('BatchActionBar', () => {
     });
     expect(onReject).not.toHaveBeenCalled();
   });
+
+  it('shows warning state at 1800 chars, error state at 2001 chars, and announces crossing 2000 once', () => {
+    renderBar();
+
+    fireEvent.click(screen.getByRole('button', { name: /Approve Selected/i }));
+    const textarea = screen.getByLabelText(/Verification Notes/i);
+    const counter = screen.getByTestId('notes-char-counter');
+    const live = screen.getByTestId('notes-limit-live');
+
+    expect(textarea).toHaveAttribute('aria-describedby', expect.stringContaining(counter.id));
+    expect(counter).toHaveTextContent('0 / 2000');
+    expect(counter).toHaveAttribute('data-state', 'normal');
+    expect(live).toHaveTextContent('');
+
+    fireEvent.change(textarea, { target: { value: `  ${'a'.repeat(1800)}  ` } });
+    expect(counter).toHaveTextContent('1800 / 2000');
+    expect(counter).toHaveAttribute('data-state', 'warning');
+    expect(live).toHaveTextContent('');
+
+    fireEvent.change(textarea, { target: { value: 'a'.repeat(2001) } });
+    expect(counter).toHaveTextContent('2001 / 2000');
+    expect(counter).toHaveAttribute('data-state', 'error');
+    expect(live).toHaveTextContent('Notes exceed the 2000 character limit.');
+
+    // Further typing while still over limit should not re-trigger announcement
+    fireEvent.change(textarea, { target: { value: 'a'.repeat(2005) } });
+    expect(counter).toHaveTextContent('2005 / 2000');
+    expect(live).toHaveTextContent('Notes exceed the 2000 character limit.');
+  });
 });
