@@ -13,6 +13,15 @@ import { formatDate, formatUsdc } from "../utils/format";
 import { withTimeout, ConnectTimeoutError } from "../utils/withTimeout";
 import { logger } from "../utils/logger";
 import { useConnectivityStore } from "./connectivity";
+import { getSession } from "../Zustand/sessionBoundary";
+import { isValidStellarAddress } from "../utils/stellarAddress";
+import {
+  APP_EXPECTED_NETWORK,
+  getNetworkMismatchMessage,
+  isWrongNetworkResponse,
+  toBackendNetworkId,
+} from "../utils/networkMismatch";
+import { isDemoModeActive } from "./demoMode";
 
 export const getRawApiBase = (): string | null => {
   const raw = (import.meta.env?.VITE_API as string | undefined)?.trim();
@@ -465,6 +474,28 @@ export function classifyCreateError(err: unknown): "rejected" | "unknown" {
   return "unknown";
 }
 
+/**
+ * Builds optional wallet/network headers for `/transactions` requests.
+ * Returns `{}` when disconnected, in fixture/demo mode, or when values fail
+ * validation. Never log the returned object.
+ */
+export function walletHeaders(): Record<string, string> {
+  if (!isApiEnabled() || isDemoModeActive()) return {};
+  const session = getSession();
+  if (!session.address || !session.network) return {};
+
+  const headers: Record<string, string> = {};
+  const address = session.address.trim();
+  if (isValidStellarAddress(address)) {
+    headers["x-wallet-address"] = address;
+  }
+  const networkId = toBackendNetworkId(session.network);
+  if (networkId) {
+    headers["x-network-id"] = networkId;
+  }
+  return headers;
+}
+
 async function request<T>(
   path: string,
   init?: RequestInit & { timeoutMs?: number },
@@ -507,8 +538,14 @@ async function request<T>(
     const details = Array.isArray(body.details)
       ? body.details.filter((detail): detail is string => typeof detail === "string")
       : [];
+    const rawMessage =
+      [serverError, ...details].filter(Boolean).join(": ") || `HTTP ${res.status}`;
+    const message =
+      res.status === 400 && isWrongNetworkResponse(serverError, rawMessage)
+        ? getNetworkMismatchMessage(getSession().network, APP_EXPECTED_NETWORK)
+        : rawMessage;
     throw new ApiError(
-      [serverError, ...details].filter(Boolean).join(": ") || `HTTP ${res.status}`,
+      message,
       res.status,
       details,
       serverError,
@@ -621,7 +658,7 @@ export const apiListVaults = async (
 /** Raw `/transactions` feed (all vaults); callers filter to the vaults they own. */
 export const apiListTransactions = (): Promise<ApiActivity[]> => {
   if (!isApiEnabled()) throw new ApiError("API not configured", 0);
-  return request<ApiActivity[]>("/transactions");
+  return request<ApiActivity[]>("/transactions", { headers: walletHeaders() });
 };
 
 export async function apiGetVault(id: string): Promise<Vault | undefined> {
@@ -762,7 +799,7 @@ export async function apiListActivity(options: ListActivityOptions = {}): Promis
   const query = options.vaultId ? `?vaultId=${encodeURIComponent(options.vaultId)}` : "";
   const txEndpoint = `/transactions${query}`;
   const [rawActs, rawVaults] = await Promise.all([
-    request<unknown>(txEndpoint),
+    request<unknown>(txEndpoint, { headers: walletHeaders() }),
     request<unknown>("/vaults"),
   ]);
   if (!Array.isArray(rawActs)) {

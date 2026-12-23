@@ -82,7 +82,7 @@ export default function Transactions() {
     return () => {
       cancelled = true;
     };
-  }, [reloadVersion]);
+  }, [reloadVersion, network]);
 
   useOnRecovered(refetch);
 
