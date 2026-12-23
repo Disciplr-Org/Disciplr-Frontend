@@ -100,6 +100,11 @@ export const en = {
   'dashboard.yourVaults.unverifiedCount':
     '{count} vault could not be verified and is not shown.|{count} vaults could not be verified and are not shown.',
   'dashboard.recentActivity.title': 'Recent Activity',
+  'dashboard.activity.created': 'Vault created',
+  'dashboard.activity.validated': 'Milestone validated',
+  'dashboard.activity.released': 'Funds released',
+  'dashboard.activity.redirected': 'Funds redirected',
+  'dashboard.activity.other': 'Vault activity',
   'dashboard.successRate.title': 'Success Rate',
   'dashboard.successRate.lastSixMonths': 'Last 6 months',
 
