@@ -158,7 +158,8 @@ Soroban/Horizon calls without touching the pages.
   (`Vault`, `VaultStatus`, `MilestoneStatus`, `TxType`, `TxStatus`, etc.).
 
 See [`docs/VAULT_DATA_LAYER.md`](./VAULT_DATA_LAYER.md) for the full data-layer
-contract and migration guide.
+contract and migration guide, and [`docs/API_CONTRACT.md`](./API_CONTRACT.md)
+for the HTTP endpoints called by `src/services/api.ts`.
 
 ## Directory Structure (`src/`)
 
@@ -180,6 +181,8 @@ src/
 - [`docs/STORES.md`](./STORES.md) — Zustand store contracts.
 - [`docs/VAULT_DATA_LAYER.md`](./VAULT_DATA_LAYER.md) — data layer and backend
   migration guide.
+- [`docs/API_CONTRACT.md`](./API_CONTRACT.md) — backend HTTP contract: endpoints,
+  request bodies, parsed response fields, retry/timeout policy.
 - [`docs/TESTING.md`](./TESTING.md) — contributor testing guide (Vitest + Jest).
 - [`design-system/documentation/getting-started.md`](../design-system/documentation/getting-started.md)
   — design-system tokens and how the app consumes them.
