@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback, useEffect } from 'react'
-import { useSearchParams } from 'react-router-dom' // Ensure search params are available
+import { useParams, useSearchParams } from 'react-router-dom'
 import { useTheme } from '../context/ThemeContext'
 import { useOptionalWallet } from '../context/WalletContext'
 import { usePrefersReducedMotion } from '../utils/usePrefersReducedMotion'
@@ -11,7 +11,6 @@ import { useAnalyticsData } from '../hooks/useAnalyticsData'
 
 import { buildAnalyticsSeriesColors, getAnalyticsChartTokens } from './analyticsTheme'
 import type { ChartLegendEntry } from '../components/ChartLegend'
-import { TEAM_CHART_DATA } from './analyticsData'
 import { validateDateRange } from './analyticsValidation'
 
 import { RangePicker } from './analytics/RangePicker'
@@ -49,6 +48,7 @@ function useAnalyticsChartTokens() {
 }
 
 export default function Analytics() {
+  const { orgId } = useParams<{ orgId: string }>()
   const chartTokens = useAnalyticsChartTokens()
   const seriesColors = useMemo(() => buildAnalyticsSeriesColors(chartTokens), [chartTokens])
   const prefersReducedMotion = usePrefersReducedMotion()
@@ -168,7 +168,6 @@ export default function Analytics() {
     chartData,
     period,
     vaultStatusData,
-    teamChartData: TEAM_CHART_DATA,
     showComparison,
     chartAnimationEnabled,
     tooltipStyle,
@@ -190,7 +189,7 @@ export default function Analytics() {
     successLegendEntries,
     capitalLegendEntries,
     isLoading,
-  ])
+  ] )
 
   // ─── Export handlers (CSV + lazy jsPDF) ────────────────────────────────────
   const { exportCsv, exportPdf, isExportLoading, exportError } = useAnalyticsExport({
@@ -279,8 +278,14 @@ export default function Analytics() {
         onGoalCapitalChange={setGoalCapital}
       />
 
-      {/* ── SECTION 8: Team / Organization Analytics (Enterprise) ── */}
-      <TeamAnalyticsSection chartProps={analyticsChartProps} seriesColors={seriesColors} />
+      {/* ── SECTION 8: Team / Organization Analytics ── */}
+      <TeamAnalyticsSection
+        chartProps={analyticsChartProps}
+        orgId={orgId}
+        period={period}
+        dateRange={dateRange}
+        isDemo={isDemo}
+      />
     </div>
   )
 }
