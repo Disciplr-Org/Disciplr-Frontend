@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import Vaults from "../Vaults";
 import * as vaultService from "../../services/vaultService";
+import { clearCache } from "../../services/queryCache";
 import type { Vault } from "../../types/vault";
 
 const mockUseWallet = vi.fn();
@@ -65,6 +66,7 @@ describe("Vaults Explorer Page", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    clearCache();
     vi.spyOn(vaultService, "listVaults").mockResolvedValue(mockVaults);
     mockUseWallet.mockReturnValue({
       address: null,
