@@ -55,7 +55,6 @@ export default function Message({
     setRead(id);
   };
 
-  const safeId = typeof id === "string" ? id : "";
   const safeRead = Boolean(read);
 
   return (

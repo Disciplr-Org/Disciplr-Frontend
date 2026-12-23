@@ -34,7 +34,9 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 
-declare const __DISCIPLR_APP_VERSION__: string | undefined;
+declare global {
+  const __DISCIPLR_APP_VERSION__: string | undefined;
+}
 
 // --------------------------------------------------------------------------
 // Runtime validation helpers.

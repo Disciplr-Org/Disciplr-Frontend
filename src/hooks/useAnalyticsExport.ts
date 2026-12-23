@@ -1,5 +1,4 @@
 import { useCallback, useRef, useState } from 'react'
-import type { jsPDF } from 'jspdf'
 import { downloadCsv, toCsv } from '../utils/csv'
 import type { AnalyticsRow } from '../utils/csv'
 import type { KpiMetrics } from '../utils/analyticsKpis'

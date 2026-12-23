@@ -25,8 +25,13 @@ export interface FreighterAdapter {
 /** Production adapter — delegates directly to @stellar/freighter-api. */
 export const defaultFreighterAdapter: FreighterAdapter = {
   isAllowed: () => isAllowed() as Promise<{ isAllowed: boolean }>,
-  setAllowed: () => setAllowed() as Promise<void>,
-  requestAccess: () => requestAccess() as Promise<boolean>,
+  setAllowed: async () => {
+    await setAllowed();
+  },
+  requestAccess: async () => {
+    const result = await requestAccess();
+    return Boolean(result?.address);
+  },
   getAddress: () => getAddress() as Promise<{ address: string | null; error: string | null }>,
   getNetworkDetails: () => getNetworkDetails() as Promise<{ network: string }>,
 };

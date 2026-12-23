@@ -1,15 +1,12 @@
 import { useMemo } from 'react'
 import type { KpiMetrics } from '../../utils/analyticsKpis'
-import type { AnalyticsSeriesColors } from '../analyticsTheme'
 import { computeBenchmarkData } from '../analyticsData'
 import { Card, SectionTitle } from './AnalyticsPrimitives'
 
 export function BenchmarkSection({
   kpis,
-  seriesColors,
 }: {
   kpis: KpiMetrics
-  seriesColors: AnalyticsSeriesColors
 }) {
   const benchmarkData = useMemo(() => computeBenchmarkData(kpis), [kpis])
 
