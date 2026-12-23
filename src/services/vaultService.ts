@@ -36,13 +36,16 @@ import {
   apiListPendingValidations,
   apiSubmitValidation,
   apiListActivity,
+  apiListTransactionsPage,
   apiListTransactions,
   apiStats,
   buildVaultQuery,
   normalizeStatusValues,
   type ApiStats,
+  type ApiTransactionsPage,
   type VaultFilter,
 } from "./api";
+import type { TransactionsApiQuery } from "../utils/transactionsQuery";
 import {
   getDemoStore,
   demoCreateVault,
@@ -97,10 +100,10 @@ export interface VaultActivityRecord {
   vaultId?: string;
   vault: string;
   amount: number;
-  fee: number;
-  block: number;
+  fee?: number;
+  block?: number;
   hash: string;
-  status: "confirmed" | "pending" | "failed";
+  status?: "confirmed" | "pending" | "failed";
   from: string;
   to: string;
   timestamp: Date;
@@ -299,6 +302,28 @@ export function getCachedActivity(): VaultActivityRecord[] {
     return mergeDemoActivity(base);
   }
   return base;
+}
+
+export async function listTransactionsPage(
+  query: TransactionsApiQuery,
+  options: { cursor?: string; limit?: number; signal?: AbortSignal; resolveVaultNames?: boolean } = {},
+): Promise<ApiTransactionsPage> {
+  const page = await apiListTransactionsPage(query, options);
+  if (options.resolveVaultNames === false) return page;
+  const vaultIds = [...new Set(page.rows.flatMap((row) => row.vaultId ? [row.vaultId] : []))];
+  const vaults = await Promise.all(vaultIds.map((id) => getVault(id, {
+    force: false,
+    staleMs: 5 * 60_000,
+  })));
+  const names = new Map(vaultIds.map((id, index) => [id, vaults[index]?.name ?? id]));
+
+  return {
+    ...page,
+    rows: page.rows.map((row) => ({
+      ...row,
+      vault: row.vaultId ? names.get(row.vaultId) ?? row.vaultId : row.vault,
+    })),
+  };
 }
 
 /**

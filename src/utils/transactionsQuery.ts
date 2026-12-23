@@ -2,7 +2,7 @@ import type { VaultActivityRecord } from "../services/vaultService";
 import type { TransactionSortDir, TransactionSortKey } from "./sortTransactions";
 
 export type TransactionTypeFilter = "all" | VaultActivityRecord["type"];
-export type TransactionStatusFilter = "all" | VaultActivityRecord["status"];
+export type TransactionStatusFilter = "all" | NonNullable<VaultActivityRecord["status"]>;
 
 export interface TransactionsQueryState {
   type: TransactionTypeFilter;
@@ -10,6 +10,11 @@ export interface TransactionsQueryState {
   sort: TransactionSortKey;
   dir: TransactionSortDir;
   page: number;
+  cursor?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  amountMin?: string;
+  amountMax?: string;
 }
 
 export const TRANSACTION_TYPES: readonly VaultActivityRecord["type"][] = [
@@ -18,7 +23,7 @@ export const TRANSACTION_TYPES: readonly VaultActivityRecord["type"][] = [
   "release",
   "redirect",
 ];
-export const TRANSACTION_STATUSES: readonly VaultActivityRecord["status"][] = [
+export const TRANSACTION_STATUSES: readonly NonNullable<VaultActivityRecord["status"]>[] = [
   "confirmed",
   "pending",
   "failed",
@@ -29,6 +34,45 @@ export const TRANSACTION_SORT_KEYS: readonly TransactionSortKey[] = [
   "fee",
   "type",
 ];
+export const SERVER_TRANSACTION_SORT_KEYS: readonly TransactionSortKey[] = [
+  "timestamp",
+  "amount",
+  "type",
+];
+
+export interface TransactionsApiQuery {
+  type?: TransactionTypeFilter;
+  sort?: TransactionSortKey;
+  dir?: TransactionSortDir;
+  dateFrom?: string;
+  dateTo?: string;
+  amountMin?: string;
+  amountMax?: string;
+  vaultId?: string;
+}
+
+export function buildTransactionsQuery(
+  query: TransactionsApiQuery,
+  options: { cursor?: string; limit?: number } = {},
+): URLSearchParams {
+  const params = new URLSearchParams();
+  if (query.type && query.type !== "all") params.set("type", query.type);
+  if (query.vaultId) params.set("vault_id", query.vaultId);
+  if (query.dateFrom) params.set("date_from", query.dateFrom);
+  if (query.dateTo) params.set("date_to", query.dateTo);
+  if (query.amountMin) params.set("amount_min", query.amountMin);
+  if (query.amountMax) params.set("amount_max", query.amountMax);
+  if (query.sort && query.sort !== "fee") {
+    params.set(
+      "sortBy",
+      query.sort === "timestamp" ? "stellar_timestamp" : query.sort,
+    );
+    params.set("sortOrder", query.dir ?? DEFAULT_TRANSACTIONS_QUERY.dir);
+  }
+  if (options.limit !== undefined) params.set("limit", String(options.limit));
+  if (options.cursor) params.set("cursor", options.cursor);
+  return params;
+}
 
 export const DEFAULT_TRANSACTIONS_QUERY: TransactionsQueryState = {
   type: "all",
@@ -81,5 +125,10 @@ export function parseTransactionsQuery(
       DEFAULT_TRANSACTIONS_QUERY.dir,
     ),
     page: parseTransactionsPage(searchParams.get("page")),
+    ...(searchParams.get("cursor") ? { cursor: searchParams.get("cursor") as string } : {}),
+    ...(searchParams.get("date_from") ? { dateFrom: searchParams.get("date_from") as string } : {}),
+    ...(searchParams.get("date_to") ? { dateTo: searchParams.get("date_to") as string } : {}),
+    ...(searchParams.get("amount_min") ? { amountMin: searchParams.get("amount_min") as string } : {}),
+    ...(searchParams.get("amount_max") ? { amountMax: searchParams.get("amount_max") as string } : {}),
   };
 }

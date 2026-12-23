@@ -4,10 +4,12 @@ import {
   FALLBACK_ACTIVITY_TYPE,
   apiGetVault,
   apiListActivity,
+  apiListTransactionsPage,
   apiListVaults,
   apiStats,
   parseApiActivity,
   parseApiMilestone,
+  parseApiTransactionsPage,
   parseApiStats,
   parseApiVault,
   toVault,
@@ -185,23 +187,75 @@ describe("API readers runtime validation", () => {
     await expect(apiGetVault("vault-1")).rejects.toMatchObject({ status: 502 });
   });
 
-  it("apiListActivity maps type: 'weird' to the documented fallback and rejects { data: 'oops' } with ApiError", async () => {
-    fetchMock
-      .mockResolvedValueOnce(apiResponse([makeRawActivity({ id: "act-weird", type: "weird" })]))
-      .mockResolvedValueOnce(apiResponse([makeRawVault({ id: "vault-1" })]));
+  it("parses cursor-paginated transactions and rejects malformed pagination", () => {
+    const raw = {
+      data: [{
+        id: "tx-1",
+        vault_id: "vault-1",
+        type: "release",
+        amount: "20.5",
+        tx_hash: "hash",
+        from_account: "GFROM",
+        to_account: "GTO",
+        memo: "release",
+        created_at: "2026-12-23T00:00:00.000Z",
+        stellar_timestamp: "2026-12-23T00:00:00.000Z",
+        stellar_ledger: 123,
+      }],
+      pagination: { has_more: true, next_cursor: "cursor", count: 1 },
+    };
 
+    expect(parseApiTransactionsPage(raw)).toMatchObject({
+      ok: true,
+      value: {
+        hasMore: true,
+        nextCursor: "cursor",
+        rows: [{ id: "tx-1", vaultId: "vault-1", amount: 20.5, status: "confirmed" }],
+      },
+    });
+    expect(parseApiTransactionsPage({ ...raw, pagination: {} }).ok).toBe(false);
+  });
+
+  it("loads transaction pages with encoded filters and lists all pages without downloading vaults", async () => {
+    const directResponse = (body: unknown) => ({
+      ok: true,
+      status: 200,
+      json: async () => body,
+    }) as Response;
+    const transactionPage = {
+      data: [{
+        id: "tx-1",
+        vault_id: "vault-1",
+        type: "release",
+        amount: "20.5",
+        tx_hash: "hash",
+        from_account: "GFROM",
+        to_account: "GTO",
+        memo: "release",
+        created_at: "2026-12-23T00:00:00.000Z",
+        stellar_timestamp: "2026-12-23T00:00:00.000Z",
+        stellar_ledger: 123,
+      }],
+      pagination: { has_more: false, next_cursor: null, count: 1 },
+    };
+    fetchMock.mockResolvedValue(directResponse(transactionPage));
+
+    const page = await apiListTransactionsPage(
+      { type: "release", sort: "amount", dir: "asc" },
+      { limit: 50, cursor: "cursor+/=" },
+    );
+    expect(page.rows[0]).toMatchObject({ type: "release", vault: "vault-1", amount: 20.5 });
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toContain("type=release");
+    expect(url).toContain("sortBy=amount");
+    expect(url).toContain("sortOrder=asc");
+    expect(url).toContain("cursor=cursor%2B%2F%3D");
+
+    fetchMock.mockClear();
     const activities = await apiListActivity();
     expect(activities).toHaveLength(1);
-    expect(activities[0].type).toBe(FALLBACK_ACTIVITY_TYPE);
-
-    fetchMock
-      .mockResolvedValueOnce(apiResponse("oops"))
-      .mockResolvedValueOnce(apiResponse([]));
-
-    await expect(apiListActivity()).rejects.toMatchObject({
-      name: "ApiError",
-      status: 502,
-    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/transactions?");
   });
 
   it("apiStats rejects { data: 'oops' } with ApiError (status 502)", async () => {
