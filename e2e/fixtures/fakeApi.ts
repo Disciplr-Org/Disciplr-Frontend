@@ -99,9 +99,22 @@ interface QueuedFailure {
   path?: string | RegExp;
 }
 
+export interface ApiNotification {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  category: string;
+  isUrgent: boolean;
+  isRead: boolean;
+  timestamp: string;
+  activityId?: string;
+}
+
 export class FakeApi {
   private vaults: Map<string, ApiVault> = new Map();
   private transactions: ApiActivity[] = [];
+  private notifications: ApiNotification[] = [];
   private approvals: Map<string, string[]> = new Map();
   private nextVaultIndex = 1;
   private failureQueue: QueuedFailure[] = [];
@@ -114,6 +127,29 @@ export class FakeApi {
   public reset(initialVaults: ApiVault[] = [createDefaultSeedVault()]) {
     this.vaults.clear();
     this.transactions = [];
+    this.notifications = [
+      {
+        id: 'srv-ntf-1',
+        type: 'vault_created_successfully',
+        title: 'Server Vault Created',
+        message: 'Seed Active Vault was created on server.',
+        category: 'vault',
+        isUrgent: false,
+        isRead: false,
+        timestamp: '2026-10-02T10:00:00.000Z',
+        activityId: 'seed-act-1',
+      },
+      {
+        id: 'srv-ntf-2',
+        type: 'system_announcement',
+        title: 'Welcome to Disciplr',
+        message: 'Your server notification inbox is active.',
+        category: 'system',
+        isUrgent: false,
+        isRead: false,
+        timestamp: '2026-10-01T08:00:00.000Z',
+      },
+    ];
     this.approvals.clear();
     this.nextVaultIndex = 1;
     this.failureQueue = [];
@@ -510,6 +546,58 @@ export class FakeApi {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ data: { displayCurrency: 'USD' } }),
+      });
+    }
+
+    // 9. GET /notifications
+    if (method === 'GET' && (path === '/notifications' || path === '/notifications/')) {
+      const status = url.searchParams.get('status') ?? 'all';
+      const cursor = url.searchParams.get('cursor');
+      const limit = Number(url.searchParams.get('limit') ?? '50') || 50;
+
+      let filtered = [...this.notifications];
+      if (status === 'unread') filtered = filtered.filter((n) => !n.isRead);
+      if (status === 'read') filtered = filtered.filter((n) => n.isRead);
+
+      const startIdx = cursor ? Math.max(0, filtered.findIndex((n) => n.id === cursor) + 1) : 0;
+      const items = filtered.slice(startIdx, startIdx + limit);
+      const hasMore = startIdx + limit < filtered.length;
+      const nextCursor = hasMore ? items[items.length - 1]?.id ?? null : null;
+
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: { items, nextCursor } }),
+      });
+    }
+
+    // 10. POST /notifications/read-all
+    if (method === 'POST' && path === '/notifications/read-all') {
+      this.notifications = this.notifications.map((n) => ({ ...n, isRead: true }));
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: { updated: this.notifications.length } }),
+      });
+    }
+
+    // 11. PATCH /notifications/:id/read
+    const readMatch = path.match(/^\/notifications\/([^/]+)\/read$/);
+    if (method === 'PATCH' && readMatch) {
+      const id = decodeURIComponent(readMatch[1]);
+      const target = this.notifications.find((n) => n.id === id);
+      if (!target) {
+        return route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Notification not found' }),
+        });
+      }
+      target.isRead = true;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: target }),
       });
     }
 
