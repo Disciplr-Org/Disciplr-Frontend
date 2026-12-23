@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import NotificationSettings from "../NotificationSettings";
 import { PREFERENCE_DEFAULTS, useNotificationPreferences } from "../../Zustand/notificationPreferences";
 import { DEMO_ADDRESS } from "../../context/WalletContext";
+import { LocaleProvider } from "../../i18n";
 import type { Vault } from "../../types/vault";
 
 const { listVaultsMock } = vi.hoisted(() => ({ listVaultsMock: vi.fn() }));
@@ -31,6 +32,14 @@ const vault: Vault = {
 
 function renderSettings() {
   return render(<NotificationSettings />);
+}
+
+function renderSettingsInSpanish() {
+  return render(
+    <LocaleProvider initialLocale="es">
+      <NotificationSettings />
+    </LocaleProvider>,
+  );
 }
 
 describe("NotificationSettings", () => {
@@ -99,5 +108,24 @@ describe("NotificationSettings", () => {
     await act(async () => rejectFetch(new Error("offline")));
     expect(screen.getByRole("alert")).toHaveTextContent("Vaults could not be loaded");
     expect(useNotificationPreferences.getState().vaultOverrides).toEqual({ "v-101": true });
+  });
+
+  it("renders the settings form and validation message in Spanish", async () => {
+    renderSettingsInSpanish();
+
+    expect(screen.getByText("Configuración de notificaciones")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Notificación por correo electrónico" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Notificación push" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Frecuencia de notificación")).toHaveValue("1");
+    expect(screen.getByRole("option", { name: "Diaria" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Restablecer preferencias" })).toBeInTheDocument();
+    expect(await screen.findByRole("switch", { name: "Notificaciones de Creator vault" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Inicio de horas de silencio"), { target: { value: "22:00" } });
+    fireEvent.change(screen.getByLabelText("Fin de horas de silencio"), { target: { value: "22:00" } });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Las horas de inicio y fin deben ser diferentes.",
+    );
   });
 });

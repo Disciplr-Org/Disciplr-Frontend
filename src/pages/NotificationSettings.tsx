@@ -5,6 +5,7 @@ import { useNotificationPreferences } from "../Zustand/Store";
 import { useWallet } from "../context/WalletContext";
 import { listVaults } from "../services/vaultService";
 import type { Vault } from "../types/vault";
+import { useT } from "../i18n";
 import { isValidQuietHoursRange, isQuietHoursActive } from "../utils/quietHours";
 import {
   getNotificationPermission,
@@ -22,6 +23,7 @@ const isAllowedFrequency = (value: unknown): value is Frequency =>
   typeof value === "string" && (ALLOWED_FREQUENCIES as readonly string[]).includes(value);
 
 export default function NotificationSettings() {
+  const t = useT();
   const { address } = useWallet();
   const {
     email: emailNotification,
@@ -106,7 +108,7 @@ export default function NotificationSettings() {
   const [pushHint, setPushHint] = useState<string | null>(
     notificationsSupported
       ? null
-      : "This browser does not support desktop notifications, so push delivery is unavailable."
+      : t("notifications.settings.pushUnsupported")
   );
   const [permissionPending, setPermissionPending] = useState(false);
 
@@ -131,14 +133,14 @@ export default function NotificationSettings() {
         setPushNotification(false);
         setPushHint(
           result === "unsupported"
-            ? "This browser does not support desktop notifications, so push delivery is unavailable."
-            : "Desktop notifications are blocked for this site. Allow them in your browser's site settings, then turn Push Notification back on."
+            ? t("notifications.settings.pushUnsupported")
+            : t("notifications.settings.pushBlocked")
         );
       } finally {
         setPermissionPending(false);
       }
     },
-    [permissionPending, setPushNotification]
+    [permissionPending, setPushNotification, t]
   );
 
   function handleReset() {
@@ -152,15 +154,15 @@ export default function NotificationSettings() {
         className="w-full rounded-md px-3 py-3 notification-settings-panel"
         style={{ zIndex: 'var(--z-index-base)' }}
       >
-        <Text role="title" as="h2">Notification Settings</Text>
+        <Text role="title" as="h2">{t("notifications.settings.title")}</Text>
         <div>
           <div className="grid grid-cols-2 justify-center items-center mt-5">
             <Text role="body" as="p">
-              Email Notification
+              {t("notifications.settings.emailLabel")}
             </Text>
             <div className="flex flex-col items-end justify-end gap-4">
               <Switch
-                label="Email Notification"
+                label={t("notifications.settings.emailLabel")}
                 checked={emailNotification ?? false}
                 onChange={setEmailNotification}
               />
@@ -168,11 +170,11 @@ export default function NotificationSettings() {
           </div>
           <div className="grid grid-cols-2 justify-center items-center mt-5">
             <Text role="body" as="p">
-              Push Notification
+              {t("notifications.settings.pushLabel")}
             </Text>
             <div className="flex flex-col items-end justify-end gap-4">
               <Switch
-                label="Push Notification"
+                label={t("notifications.settings.pushLabel")}
                 checked={pushNotification ?? false}
                 onChange={handlePushChange}
                 disabled={!notificationsSupported}
@@ -191,7 +193,7 @@ export default function NotificationSettings() {
           <div className="flex justify-between items-center mt-5">
             <label htmlFor="notification-frequency">
               <Text role="body" as="span">
-                Notification Frequency
+                {t("notifications.settings.frequencyLabel")}
               </Text>
             </label>
             <select
@@ -202,20 +204,20 @@ export default function NotificationSettings() {
               id="notification-frequency"
               aria-invalid={!frequencyIsValid}
             >
-              <option value="" disabled hidden>Not set</option>
-              <option value="1">Occurrence</option>
-              <option value="2">Daily</option>
-              <option value="3">Weekly</option>
-              <option value="4">Never</option>
+              <option value="" disabled hidden>{t("notifications.settings.frequencyNotSet")}</option>
+              <option value="1">{t("notifications.settings.frequency.occurrence")}</option>
+              <option value="2">{t("notifications.settings.frequency.daily")}</option>
+              <option value="3">{t("notifications.settings.frequency.weekly")}</option>
+              <option value="4">{t("notifications.settings.frequency.never")}</option>
             </select>
           </div>
           <div className="mt-5">
             <div className="flex items-center justify-between gap-4">
               <Text role="body" as="span">
-                Quiet Hours
+                {t("notifications.settings.quietHoursLabel")}
               </Text>
               <Switch
-                label="Enable Quiet Hours"
+                label={t("notifications.settings.quietHoursSwitchLabel")}
                 checked={quietHours.enabled}
                 onChange={(enabled) => setQuietHours({ ...quietHours, enabled })}
               />
@@ -228,8 +230,8 @@ export default function NotificationSettings() {
                 aria-live="polite"
               >
                 {quietHoursActive
-                  ? "Quiet hours active now"
-                  : "Quiet hours inactive"}
+                  ? t("notifications.settings.quietHoursActive")
+                  : t("notifications.settings.quietHoursInactive")}
               </span>
             </div>
             <div className="mt-3">
@@ -238,7 +240,7 @@ export default function NotificationSettings() {
                   className="notification-settings-field"
                   type="time"
                   id="quiet-start"
-                  aria-label="Quiet Hours Start"
+                  aria-label={t("notifications.settings.quietHoursStart")}
                   aria-invalid={!quietRangeIsValid}
                   value={quietStartValue}
                   onChange={(e) => updateQuietRange(e.target.value, quietEndValue)}
@@ -249,7 +251,7 @@ export default function NotificationSettings() {
                   className="notification-settings-field"
                   type="time"
                   id="quiet-end"
-                  aria-label="Quiet Hours End"
+                  aria-label={t("notifications.settings.quietHoursEnd")}
                   aria-invalid={!quietRangeIsValid}
                   value={quietEndValue}
                   onChange={(e) => updateQuietRange(quietStartValue, e.target.value)}
@@ -257,7 +259,7 @@ export default function NotificationSettings() {
               </label>
               {!quietRangeIsValid && (
                 <p role="alert" className="mt-2 text-sm text-red-600">
-                  Start and end times must be different.
+                  {t("notifications.settings.quietHoursInvalid")}
                 </p>
               )}
             </div>
@@ -267,7 +269,7 @@ export default function NotificationSettings() {
               className="px-4 py-2 font-medium rounded transition notification-settings-reset"
               onClick={handleReset}
             >
-              Reset Preferences
+              {t("notifications.settings.reset")}
             </button>
           </div>
         </div>
@@ -277,11 +279,11 @@ export default function NotificationSettings() {
         className="w-full rounded-md px-3 py-3 mt-5 notification-settings-panel"
         style={{ zIndex: 'var(--z-index-base)' }}
       >
-        <Text role="title" as="h2">Vault Notifications</Text>
-        {vaultsLoading && <p role="status" className="mt-5">Loading vaults...</p>}
-        {vaultsError && <p role="alert" className="mt-5">Vaults could not be loaded.</p>}
+        <Text role="title" as="h2">{t("notifications.settings.vaultsTitle")}</Text>
+        {vaultsLoading && <p role="status" className="mt-5">{t("notifications.settings.vaultsLoading")}</p>}
+        {vaultsError && <p role="alert" className="mt-5">{t("notifications.settings.vaultsError")}</p>}
         {!vaultsLoading && !vaultsError && vaults.length === 0 && (
-          <p className="mt-5">No vaults found.</p>
+          <p className="mt-5">{t("notifications.settings.vaultsEmpty")}</p>
         )}
         {!vaultsLoading && !vaultsError && vaults.map((v) => (
           <div
@@ -293,7 +295,7 @@ export default function NotificationSettings() {
             </Text>
             <div className="flex flex-col items-end justify-end gap-4">
               <Switch
-                label={`${v.name} notifications`}
+                label={t("notifications.settings.vaultSwitchLabel", { name: v.name })}
                 checked={vaultOverrides[v.id] ?? false}
                 onChange={(checked) => setVaultOverride(v.id, checked)}
               />

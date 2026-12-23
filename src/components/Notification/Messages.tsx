@@ -1,8 +1,19 @@
 import { useState } from "react";
 import { getNotificationTypeMapping } from "./notificationType";
 import { formatRelativeTime } from "../../utils/relativeTime";
+import { useT, type MessageKey } from "../../i18n";
 
 const MAX_PREVIEW_LENGTH = 30;
+
+const TYPE_LABEL_KEYS: Record<string, MessageKey> = {
+  vault_created_successfully: "notifications.message.type.vault_created_successfully",
+  milestone_validated: "notifications.message.type.milestone_validated",
+  vault_deadline_approaching: "notifications.message.type.vault_deadline_approaching",
+  funds_released: "notifications.message.type.funds_released",
+  funds_redirected: "notifications.message.type.funds_redirected",
+  verification_requested: "notifications.message.type.verification_requested",
+  system_announcement: "notifications.message.type.system_announcement",
+};
 
 interface MessageProps {
   id: string;
@@ -27,11 +38,12 @@ export default function Message({
   setRead,
   onDismiss,
 }: MessageProps) {
+  const t = useT();
   const [isOpen, setIsOpen] = useState(false);
   const mapping = getNotificationTypeMapping(type);
   const Icon = mapping?.icon;
   const color = mapping?.color ?? "#667589";
-  const label = mapping?.label ?? "Notification";
+  const label = t(TYPE_LABEL_KEYS[type] ?? "notifications.message.typeFallback");
   const safeTimestamp =
     typeof timestamp === "string" && timestamp.trim().length > 0
       ? timestamp
@@ -40,7 +52,7 @@ export default function Message({
   const safeTitle =
     typeof title === "string" && title.trim().length > 0
       ? title
-      : "Untitled notification";
+      : t("notifications.message.untitled");
   const safeMessage = typeof message === "string" ? message : "";
   const previewMessage =
     safeMessage.length > MAX_PREVIEW_LENGTH
@@ -94,7 +106,7 @@ export default function Message({
                   onClick={() => onDismiss(id)}
                   className="bg-[var(--accent)] text-[var(--accent-fg)] px-2 py-1 rounded-md"
                 >
-                  Delete
+                  {t("notifications.message.delete")}
                 </button>
               )}
             </div>
@@ -105,7 +117,7 @@ export default function Message({
                   !safeRead ? "bg-[var(--accent)] text-[var(--accent-fg)]" : ""
                 } rounded-md mb-1 px-2`}
               >
-                <p className="font-bold">{safeRead ? "" : "New"}</p>
+                <p className="font-bold">{safeRead ? "" : t("notifications.message.newBadge")}</p>
               </div>
 
               <p
@@ -131,7 +143,7 @@ export default function Message({
             <button
               type="button"
               onClick={() => setIsOpen(false)}
-              aria-label="Close message"
+              aria-label={t("notifications.message.close")}
               className="bg-red-500 rounded-full text-white w-7 h-7 flex items-center justify-center hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2"
             >
               <span aria-hidden="true">X</span>

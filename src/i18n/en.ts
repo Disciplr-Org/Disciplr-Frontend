@@ -133,4 +133,50 @@ export const en = {
   'vaults.empty.message': 'No vaults found matching your filters.',
   'vaults.empty.cta': 'Create a new vault',
   'vaults.paginationAria': 'Vaults pagination',
+
+  // Notifications — settings page
+  'notifications.settings.title': 'Notification Settings',
+  'notifications.settings.emailLabel': 'Email Notification',
+  'notifications.settings.pushLabel': 'Push Notification',
+  'notifications.settings.pushUnsupported':
+    'This browser does not support desktop notifications, so push delivery is unavailable.',
+  'notifications.settings.pushBlocked':
+    "Desktop notifications are blocked for this site. Allow them in your browser's site settings, then turn Push Notification back on.",
+  'notifications.settings.frequencyLabel': 'Notification Frequency',
+  'notifications.settings.frequencyNotSet': 'Not set',
+  'notifications.settings.frequency.occurrence': 'Occurrence',
+  'notifications.settings.frequency.daily': 'Daily',
+  'notifications.settings.frequency.weekly': 'Weekly',
+  'notifications.settings.frequency.never': 'Never',
+  'notifications.settings.quietHoursLabel': 'Quiet Hours',
+  'notifications.settings.quietHoursSwitchLabel': 'Enable Quiet Hours',
+  'notifications.settings.quietHoursActive': 'Quiet hours active now',
+  'notifications.settings.quietHoursInactive': 'Quiet hours inactive',
+  'notifications.settings.quietHoursStart': 'Quiet Hours Start',
+  'notifications.settings.quietHoursEnd': 'Quiet Hours End',
+  'notifications.settings.quietHoursInvalid': 'Start and end times must be different.',
+  'notifications.settings.reset': 'Reset Preferences',
+  'notifications.settings.vaultsTitle': 'Vault Notifications',
+  'notifications.settings.vaultsLoading': 'Loading vaults...',
+  'notifications.settings.vaultsError': 'Vaults could not be loaded.',
+  'notifications.settings.vaultsEmpty': 'No vaults found.',
+  'notifications.settings.vaultSwitchLabel': '{name} notifications',
+
+  // Notifications — bell
+  'notifications.bell.ariaLabel':
+    'Notifications, {count} unread notification|Notifications, {count} unread notifications',
+
+  // Notifications — message item and detail panel
+  'notifications.message.typeFallback': 'Notification',
+  'notifications.message.type.vault_created_successfully': 'Vault created successfully',
+  'notifications.message.type.milestone_validated': 'Milestone validated',
+  'notifications.message.type.vault_deadline_approaching': 'Vault deadline approaching',
+  'notifications.message.type.funds_released': 'Funds released',
+  'notifications.message.type.funds_redirected': 'Funds redirected',
+  'notifications.message.type.verification_requested': 'Verification requested',
+  'notifications.message.type.system_announcement': 'System announcement',
+  'notifications.message.untitled': 'Untitled notification',
+  'notifications.message.delete': 'Delete',
+  'notifications.message.newBadge': 'New',
+  'notifications.message.close': 'Close message',
 } as const;
