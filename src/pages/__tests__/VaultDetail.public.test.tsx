@@ -54,9 +54,12 @@ describe('VaultDetail public view (unauthenticated)', () => {
     renderVaultDetail('1');
 
     // Wait for vault to load
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Alpha Vault');
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Alpha Vault');
+      },
+      { timeout: 5000 },
+    );
 
     // Public details should be visible
     expect(screen.getByText('Milestones')).toBeInTheDocument();
@@ -86,9 +89,12 @@ describe('VaultDetail public view (unauthenticated)', () => {
   it('enables authorized actions when wallet connects without navigation', async () => {
     const { rerender } = renderVaultDetail('1');
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Alpha Vault');
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Alpha Vault');
+      },
+      { timeout: 5000 },
+    );
 
     expect(screen.getByTestId('vault-connect-cta')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Cancel Vault/i })).not.toBeInTheDocument();

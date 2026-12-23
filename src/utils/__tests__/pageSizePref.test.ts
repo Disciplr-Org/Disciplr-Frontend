@@ -2,17 +2,22 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  DEFAULT_VAULTS_PAGE_SIZE,
+  DEFAULT_NOTIFICATION_PAGE_SIZE,
   DEFAULT_VALIDATION_HISTORY_PAGE_SIZE,
-  VAULTS_PAGE_SIZE_OPTIONS,
-  VAULTS_PAGE_SIZE_STORAGE_KEY,
+  DEFAULT_TRANSACTIONS_PAGE_SIZE,
+  NOTIFICATION_PAGE_SIZE_OPTIONS,
+  NOTIFICATION_PAGE_SIZE_STORAGE_KEY,
+  TRANSACTIONS_PAGE_SIZE_OPTIONS,
+  TRANSACTIONS_PAGE_SIZE_STORAGE_KEY,
   VALIDATION_HISTORY_PAGE_SIZE_OPTIONS,
   VALIDATION_HISTORY_PAGE_SIZE_STORAGE_KEY,
+  isNotificationPageSize,
   isValidationHistoryPageSize,
-  isVaultsPageSize,
-  persistVaultsPageSize,
+  persistNotificationPageSize,
+  persistTransactionsPageSize,
   persistValidationHistoryPageSize,
-  readVaultsPageSize,
+  readNotificationPageSize,
+  readTransactionsPageSize,
   readValidationHistoryPageSize,
 } from '../pageSizePref';
 
@@ -72,51 +77,72 @@ describe('pageSizePref', () => {
     expect(persistValidationHistoryPageSize(25)).toBe(25);
   });
 
-  it('accepts only supported vaults page sizes', () => {
-    expect(VAULTS_PAGE_SIZE_OPTIONS).toEqual([12, 24, 48]);
-    expect(DEFAULT_VAULTS_PAGE_SIZE).toBe(12);
-    expect(isVaultsPageSize(12)).toBe(true);
-    expect(isVaultsPageSize(24)).toBe(true);
-    expect(isVaultsPageSize(48)).toBe(true);
-    expect(isVaultsPageSize(13)).toBe(false);
-  });
-
-  it('reads the default vaults page size when storage is empty', () => {
-    expect(readVaultsPageSize()).toBe(12);
-  });
-
-  it('reads a valid stored vaults page size', () => {
-    window.localStorage.setItem(VAULTS_PAGE_SIZE_STORAGE_KEY, '24');
-
-    expect(readVaultsPageSize()).toBe(24);
-  });
-
-  it('falls back to 12 for invalid stored vaults page sizes', () => {
-    window.localStorage.setItem(VAULTS_PAGE_SIZE_STORAGE_KEY, '13');
-
-    expect(readVaultsPageSize()).toBe(12);
-  });
-
-  it('persists valid vaults page sizes', () => {
-    expect(persistVaultsPageSize(48)).toBe(48);
-    expect(window.localStorage.getItem(VAULTS_PAGE_SIZE_STORAGE_KEY)).toBe('48');
-  });
-
-  it('normalizes invalid persisted vaults page sizes to 12', () => {
-    expect(persistVaultsPageSize(13)).toBe(12);
-    expect(window.localStorage.getItem(VAULTS_PAGE_SIZE_STORAGE_KEY)).toBe('12');
-  });
-
-  it('handles vaults storage failures', () => {
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-      throw new Error('blocked');
+  describe('notification page size', () => {
+    it('accepts only supported notification page sizes (5, 10, 20)', () => {
+      expect(NOTIFICATION_PAGE_SIZE_OPTIONS).toEqual([5, 10, 20]);
+      expect(isNotificationPageSize(5)).toBe(true);
+      expect(isNotificationPageSize(10)).toBe(true);
+      expect(isNotificationPageSize(20)).toBe(true);
+      expect(isNotificationPageSize(15)).toBe(false);
+      expect(isNotificationPageSize(50)).toBe(false);
     });
-    expect(readVaultsPageSize()).toBe(12);
 
-    vi.restoreAllMocks();
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('blocked');
+    it('reads the default size 5 when storage is empty', () => {
+      expect(readNotificationPageSize()).toBe(DEFAULT_NOTIFICATION_PAGE_SIZE);
+      expect(DEFAULT_NOTIFICATION_PAGE_SIZE).toBe(5);
     });
-    expect(persistVaultsPageSize(24)).toBe(24);
+
+    it('reads a valid stored notification page size', () => {
+      window.localStorage.setItem(NOTIFICATION_PAGE_SIZE_STORAGE_KEY, '10');
+      expect(readNotificationPageSize()).toBe(10);
+    });
+
+    it('falls back to default 5 for invalid stored values', () => {
+      window.localStorage.setItem(NOTIFICATION_PAGE_SIZE_STORAGE_KEY, '999');
+      expect(readNotificationPageSize()).toBe(DEFAULT_NOTIFICATION_PAGE_SIZE);
+    });
+
+    it('persists valid notification page sizes', () => {
+      expect(persistNotificationPageSize(20)).toBe(20);
+      expect(window.localStorage.getItem(NOTIFICATION_PAGE_SIZE_STORAGE_KEY)).toBe('20');
+    });
+
+    it('normalizes invalid persisted values to default 5', () => {
+      expect(persistNotificationPageSize(17)).toBe(DEFAULT_NOTIFICATION_PAGE_SIZE);
+      expect(window.localStorage.getItem(NOTIFICATION_PAGE_SIZE_STORAGE_KEY)).toBe('5');
+    });
+
+    it('handles storage read failures by falling back to 5', () => {
+      vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('blocked');
+      });
+
+      expect(readNotificationPageSize()).toBe(DEFAULT_NOTIFICATION_PAGE_SIZE);
+    });
+
+    it('handles storage write failures gracefully', () => {
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('blocked');
+      });
+
+      expect(persistNotificationPageSize(10)).toBe(10);
+    });
+
+    describe('transactions page size', () => {
+      it('persists and restores a supported page size', () => {
+        expect(TRANSACTIONS_PAGE_SIZE_OPTIONS).toEqual([10, 25, 50]);
+        expect(readTransactionsPageSize()).toBe(DEFAULT_TRANSACTIONS_PAGE_SIZE);
+
+        expect(persistTransactionsPageSize(25)).toBe(25);
+        expect(window.localStorage.getItem(TRANSACTIONS_PAGE_SIZE_STORAGE_KEY)).toBe('25');
+        expect(readTransactionsPageSize()).toBe(25);
+      });
+
+      it('falls back to the default for unsupported values', () => {
+        window.localStorage.setItem(TRANSACTIONS_PAGE_SIZE_STORAGE_KEY, '15');
+        expect(readTransactionsPageSize()).toBe(DEFAULT_TRANSACTIONS_PAGE_SIZE);
+        expect(persistTransactionsPageSize(15)).toBe(DEFAULT_TRANSACTIONS_PAGE_SIZE);
+      });
+    });
   });
 });

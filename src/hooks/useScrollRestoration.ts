@@ -37,5 +37,5 @@ export function useScrollRestoration(): void {
       window.scrollTo({ top: scrollY, left: 0, behavior: 'instant' })
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [location.hash, location.key, navigationType])
+  }, [location.hash, location.key, location.pathname, navigationType])
 }

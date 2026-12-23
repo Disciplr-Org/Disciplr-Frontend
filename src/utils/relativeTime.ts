@@ -10,6 +10,7 @@ import { formatRelative } from "./format";
  * @param now - Optional reference time for testing (defaults to current time)
  * @returns A localized relative time string (e.g., "2 hours ago", "in 3 days")
  */
+
 export function formatRelativeTime(
   date: Date | string | number,
   now: number = Date.now(),

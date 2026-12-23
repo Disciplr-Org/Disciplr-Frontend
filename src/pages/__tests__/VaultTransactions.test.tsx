@@ -1,9 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import VaultTransactions from '../VaultTransactions';
 import * as vaultService from '../../services/vaultService';
+import * as csvUtils from '../../utils/csv';
+import { DEFAULT_VALIDATION_HISTORY_PAGE_SIZE } from '../../utils/pageSizePref';
 import type { Vault, VaultTransaction } from '../../types/vault';
+
+vi.mock('../../utils/csv', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../utils/csv')>();
+  return {
+    ...actual,
+    downloadCsv: vi.fn(),
+  };
+});
 
 vi.mock('../../context/WalletContext', () => ({
   useWallet: () => ({
@@ -55,14 +65,25 @@ const mockTransactions: VaultTransaction[] = [
   },
 ];
 
-function renderVaultTransactions(vaultId = '1') {
+function renderVaultTransactions(vaultId = '1', path?: string) {
   return render(
-    <MemoryRouter initialEntries={[`/vaults/${vaultId}/transactions`]}>
+    <MemoryRouter initialEntries={[path ?? `/vaults/${vaultId}/transactions`]}>
       <Routes>
         <Route path="/vaults/:id/transactions" element={<VaultTransactions />} />
       </Routes>
     </MemoryRouter>
   );
+}
+
+/** Build a deterministic list of transactions, newest (tx-N) to oldest (tx-1). */
+function makeTransactions(count: number): VaultTransaction[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `tx-${index + 1}`,
+    type: 'create' as const,
+    hash: `0x${String(index + 1).padStart(32, '0')}`,
+    timestamp: new Date(Date.UTC(2026, 0, index + 1, 10, 0, 0)).toISOString(),
+    amount: 100 * (index + 1),
+  }));
 }
 
 describe('VaultTransactions Page', () => {
@@ -106,12 +127,90 @@ describe('VaultTransactions Page', () => {
     });
 
     expect(screen.getByText(/No transactions found for this vault/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Transaction totals')).not.toBeInTheDocument();
     expect(document.title).toBe('Alpha Vault · Disciplr');
 
     // Back link is present
     const backLink = screen.getByRole('link', { name: /Back to Vault/i });
     expect(backLink).toBeInTheDocument();
     expect(backLink).toHaveAttribute('href', '/vaults/1');
+  });
+
+  it('renders formatted totals for one transaction', async () => {
+    vi.spyOn(vaultService, 'getVault').mockResolvedValue(mockVault);
+    vi.spyOn(vaultService, 'getTransactions').mockResolvedValue([
+      {
+        id: 'tx-single',
+        type: 'create',
+        hash: '0x11111111111111111111111111111111',
+        timestamp: '2026-01-01T10:00:00.000Z',
+        amount: 4.25,
+        fee: 0.05,
+      },
+    ]);
+
+    renderVaultTransactions('1');
+
+    expect(await screen.findByText('1 transaction')).toBeInTheDocument();
+    const summary = screen.getByLabelText('Transaction totals');
+    expect(within(summary).getByText('4.25 USDC')).toBeInTheDocument();
+    expect(within(summary).getByText('0.05 USDC')).toBeInTheDocument();
+  });
+
+  it('renders formatted totals for transactions and keeps them unchanged when sorting', async () => {
+    const transactions: VaultTransaction[] = [
+      {
+        id: 'tx-amount-1',
+        type: 'create',
+        hash: '0x11111111111111111111111111111111',
+        timestamp: '2026-01-01T10:00:00.000Z',
+        amount: 10,
+        fee: 0.1,
+      },
+      {
+        id: 'tx-amount-2',
+        type: 'release',
+        hash: '0x22222222222222222222222222222222',
+        timestamp: '2026-02-01T10:00:00.000Z',
+        amount: 5.5,
+        fee: 0.2,
+      },
+    ];
+    vi.spyOn(vaultService, 'getVault').mockResolvedValue(mockVault);
+    vi.spyOn(vaultService, 'getTransactions').mockResolvedValue(transactions);
+
+    renderVaultTransactions('1');
+
+    expect(await screen.findByText('2 transactions')).toBeInTheDocument();
+    expect(screen.getByText('15.50 USDC')).toBeInTheDocument();
+    expect(screen.getByText('0.30 USDC')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Toggle sort order/i }));
+
+    expect(screen.getByText('2 transactions')).toBeInTheDocument();
+    expect(screen.getByText('15.50 USDC')).toBeInTheDocument();
+    expect(screen.getByText('0.30 USDC')).toBeInTheDocument();
+  });
+
+  it('renders "Unknown Transaction" label for a transaction with type "unknown"', async () => {
+    const unknownTx: VaultTransaction = {
+      id: 'tx-unknown',
+      type: 'unknown',
+      hash: '0xdeadbeefdeadbeefdeadbeef',
+      timestamp: '2026-04-01T10:00:00.000Z',
+      amount: 0,
+    };
+    vi.spyOn(vaultService, 'getVault').mockResolvedValue(mockVault);
+    vi.spyOn(vaultService, 'getTransactions').mockResolvedValue([unknownTx]);
+
+    renderVaultTransactions('1');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Alpha Vault Transactions');
+    });
+
+    expect(screen.getByText('Unknown Transaction')).toBeInTheDocument();
+    expect(screen.queryByTestId('vault-tx-tx-unknown')).toBeInTheDocument();
   });
 
   it('renders transaction list sorted newest first by default and allows toggling sort order', async () => {
@@ -151,5 +250,216 @@ describe('VaultTransactions Page', () => {
     fireEvent.click(sortButton);
     const reSortedTxElements = screen.getAllByTestId(/^vault-tx-/);
     expect(reSortedTxElements[0]).toHaveAttribute('data-testid', 'vault-tx-tx-3');
+  });
+});
+
+describe('VaultTransactions pagination', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // Force the default page size so page maths are deterministic.
+    window.localStorage.clear();
+  });
+
+  async function renderWithTransactions(count: number, path?: string) {
+    vi.spyOn(vaultService, 'getVault').mockResolvedValue(mockVault);
+    vi.spyOn(vaultService, 'getTransactions').mockResolvedValue(makeTransactions(count));
+
+    renderVaultTransactions('1', path);
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+        'Alpha Vault Transactions'
+      );
+    });
+  }
+
+  it('renders only the first page of rows and announces the page indicator', async () => {
+    await renderWithTransactions(25);
+
+    const rows = screen.getAllByTestId(/^vault-tx-/);
+    expect(rows).toHaveLength(DEFAULT_VALIDATION_HISTORY_PAGE_SIZE);
+    // Newest-first: tx-25 down to tx-16 on page 1.
+    expect(rows[0]).toHaveAttribute('data-testid', 'vault-tx-tx-25');
+    expect(rows[rows.length - 1]).toHaveAttribute('data-testid', 'vault-tx-tx-16');
+
+    const indicator = screen.getByText('Page 1 of 3');
+    expect(indicator).toBeInTheDocument();
+    expect(indicator).toHaveAttribute('aria-live', 'polite');
+
+    expect(screen.getByLabelText('Vault transaction pagination')).toBeInTheDocument();
+  });
+
+  it('shows the remaining rows on the last page', async () => {
+    await renderWithTransactions(25);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go to page 3' }));
+
+    expect(screen.getByText('Page 3 of 3')).toBeInTheDocument();
+    const rows = screen.getAllByTestId(/^vault-tx-/);
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toHaveAttribute('data-testid', 'vault-tx-tx-5');
+    expect(rows[4]).toHaveAttribute('data-testid', 'vault-tx-tx-1');
+  });
+
+  it('clamps an out-of-range page param to the last page', async () => {
+    await renderWithTransactions(25, '/vaults/1/transactions?page=9');
+
+    expect(screen.getByText('Page 3 of 3')).toBeInTheDocument();
+    expect(screen.getAllByTestId(/^vault-tx-/)).toHaveLength(5);
+  });
+
+  it('hides pagination when the list fits on a single page', async () => {
+    vi.spyOn(vaultService, 'getVault').mockResolvedValue(mockVault);
+    vi.spyOn(vaultService, 'getTransactions').mockResolvedValue(mockTransactions);
+
+    renderVaultTransactions('1');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+        'Alpha Vault Transactions'
+      );
+    });
+
+    expect(screen.getAllByTestId(/^vault-tx-/)).toHaveLength(3);
+    expect(screen.queryByLabelText('Vault transaction pagination')).not.toBeInTheDocument();
+  });
+
+  it('returns to the first page when the sort order is toggled', async () => {
+    await renderWithTransactions(25, '/vaults/1/transactions?page=3');
+
+    expect(screen.getByText('Page 3 of 3')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Toggle sort order/i }));
+
+    expect(screen.getByText(/Sort: Oldest first/i)).toBeInTheDocument();
+    expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+    const rows = screen.getAllByTestId(/^vault-tx-/);
+    expect(rows).toHaveLength(DEFAULT_VALIDATION_HISTORY_PAGE_SIZE);
+    // Oldest-first after the toggle: tx-1 is now the first row.
+    expect(rows[0]).toHaveAttribute('data-testid', 'vault-tx-tx-1');
+  });
+});
+
+describe('VaultTransactions CSV export', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  async function renderWithTransactions(
+    transactions: VaultTransaction[],
+    vault: Vault = mockVault,
+    path?: string
+  ) {
+    vi.spyOn(vaultService, 'getVault').mockResolvedValue(vault);
+    vi.spyOn(vaultService, 'getTransactions').mockResolvedValue(transactions);
+
+    renderVaultTransactions(vault.id, path);
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+        `${vault.name} Transactions`
+      );
+    });
+  }
+
+  it('exports every row across all pages with a single downloadCsv call', async () => {
+    const transactions = makeTransactions(25);
+    await renderWithTransactions(transactions);
+
+    // Only the first page is rendered.
+    expect(screen.getAllByTestId(/^vault-tx-/)).toHaveLength(
+      DEFAULT_VALIDATION_HISTORY_PAGE_SIZE
+    );
+
+    const getVaultSpy = vi.spyOn(vaultService, 'getVault');
+    const getTransactionsSpy = vi.spyOn(vaultService, 'getTransactions');
+    const fetchSpy = vi.fn();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }));
+
+      const downloadCsvMock = vi.mocked(csvUtils.downloadCsv);
+      expect(downloadCsvMock).toHaveBeenCalledTimes(1);
+
+      const [csv, filename] = downloadCsvMock.mock.calls[0];
+      expect(filename).toMatch(/^vault-1-transactions-\d{8}\.csv$/);
+
+      const lines = csv.trim().split('\n');
+      // Header + every transaction across all pages.
+      expect(lines).toHaveLength(transactions.length + 1);
+      for (const tx of transactions) {
+        expect(csv).toContain(tx.hash);
+      }
+
+      // Export must not trigger any network activity.
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(getVaultSpy).toHaveBeenCalledTimes(1);
+      expect(getTransactionsSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('sanitises the vault ID in the export filename', async () => {
+    const hostileVault: Vault = { ...mockVault, id: '../x', name: 'Hostile Vault' };
+    await renderWithTransactions(mockTransactions, hostileVault, '/vaults/../x/transactions');
+
+    fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }));
+
+    const downloadCsvMock = vi.mocked(csvUtils.downloadCsv);
+    expect(downloadCsvMock).toHaveBeenCalledTimes(1);
+
+    const [, filename] = downloadCsvMock.mock.calls[0];
+    expect(filename).toMatch(/^vault-x-transactions-\d{8}\.csv$/);
+    expect(filename).not.toContain('/');
+    expect(filename).not.toContain('..');
+  });
+
+  it('disables the export button with an explanation when there are no transactions', async () => {
+    await renderWithTransactions([]);
+
+    const exportButton = screen.getByRole('button', { name: /Export CSV/i });
+    expect(exportButton).toBeDisabled();
+
+    const explanation = screen.getByText(/no transactions to export/i);
+    expect(explanation).toBeInTheDocument();
+    expect(exportButton).toHaveAttribute('aria-describedby', explanation.id);
+
+    fireEvent.click(exportButton);
+    expect(vi.mocked(csvUtils.downloadCsv)).not.toHaveBeenCalled();
+  });
+
+  it('escapes a memo starting with "=" in the exported CSV', async () => {
+    const formulaTx: VaultTransaction = {
+      id: 'tx-formula',
+      type: 'create',
+      hash: '0x44444444444444444444444444444444',
+      timestamp: '2026-05-01T10:00:00.000Z',
+      amount: 1.5,
+      memo: '=SUM(A1:A2)',
+    };
+    await renderWithTransactions([formulaTx]);
+
+    fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }));
+
+    const downloadCsvMock = vi.mocked(csvUtils.downloadCsv);
+    expect(downloadCsvMock).toHaveBeenCalledTimes(1);
+
+    const [csv] = downloadCsvMock.mock.calls[0];
+    expect(csv).toContain("'=SUM(A1:A2)");
+    expect(csv).not.toMatch(/(^|,)=SUM\(/);
+  });
+
+  it('announces the exported row count in a polite live region', async () => {
+    await renderWithTransactions(mockTransactions);
+
+    fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }));
+
+    const status = await screen.findByText('Exported 3 transactions');
+    expect(status).toBeInTheDocument();
+    expect(status).toHaveAttribute('aria-live', 'polite');
   });
 });

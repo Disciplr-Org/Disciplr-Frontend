@@ -20,7 +20,11 @@ export interface Violation {
 }
 
 /** Names intentionally allowed to be undefined (e.g. set by third-party libs). */
-export const ALLOW_LIST: readonly string[] = []
+export const ALLOW_LIST: readonly string[] = [
+  // Component-scoped: set by the .vault-network-banner--testnet/--mainnet
+  // modifiers in src/components/vault/vaultDetail.css.
+  '--vault-network-color',
+]
 
 const VAR_USE_RE = /var\(\s*(--[A-Za-z0-9_-]+)/g
 const CSS_DECL_RE = /(?:^|[;{\s])(--[A-Za-z0-9_-]+)\s*:/g

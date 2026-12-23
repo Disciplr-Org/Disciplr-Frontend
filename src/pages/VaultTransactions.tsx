@@ -1,21 +1,29 @@
-import { useEffect, useMemo, useState } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useParams, Link, useSearchParams } from "react-router-dom";
 import { Text } from "../components/Text";
 import Skeleton from "../components/Skeleton";
 import Breadcrumb from "../components/Breadcrumb";
+import { Pagination } from "../components/Pagination";
 import { useWallet } from "../context/WalletContext";
 import { getVault, getTransactions } from "../services/vaultService";
 import { isValidVaultRouteId } from "../utils/vaultState";
 import { getExplorerTxUrl } from "../utils/explorer";
 import { truncateMiddle } from "../utils/truncate";
+import { formatUsdc } from "../utils/format";
+import { computeTxTotals } from "../utils/txTotals";
+import { paginate } from "../utils/paginate";
+import { readValidationHistoryPageSize } from "../utils/pageSizePref";
+import { sortTransactions } from "../utils/sortTransactions";
+import { exportTransactionsCsv, buildVaultTransactionsFilename } from "../utils/csv";
 import type { Vault, VaultTransaction } from "../types/vault";
-import { InvalidIdView, NotFoundView } from "./VaultDetail";
+import { InvalidIdView, NotFoundView } from "../components/vault/VaultStateViews";
 
 const TX_LABELS: Record<string, string> = {
   create: "Vault Created",
   validate: "Milestone Validated",
   release: "Funds Released",
   redirect: "Funds Redirected",
+  unknown: "Unknown Transaction",
 };
 
 function fmtDateTime(iso: string): string {
@@ -28,9 +36,19 @@ function fmtDateTime(iso: string): string {
   });
 }
 
+/** Parse the `?page=` search param into a positive integer (default 1). */
+function parsePageParam(value: string | null): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
+}
+
 export default function VaultTransactions() {
   const { id } = useParams<{ id: string }>();
   const { network } = useWallet();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Page lives in the URL so it survives refreshes and back/forward.
+  const page = parsePageParam(searchParams.get("page"));
 
   const [loading, setLoading] = useState(true);
   const [vault, setVault] = useState<Vault | null>(null);
@@ -38,6 +56,8 @@ export default function VaultTransactions() {
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
+  const [pageSize] = useState(() => readValidationHistoryPageSize());
+  const [exportStatus, setExportStatus] = useState("");
 
   const isValidId = isValidVaultRouteId(id);
 
@@ -81,12 +101,52 @@ export default function VaultTransactions() {
     }
   }, [vault?.name]);
 
-  const sortedTransactions = useMemo(() => {
-    return [...transactions].sort((a, b) => {
-      const diff = new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
-      return sortOrder === "desc" ? diff : -diff;
+  const sortedTransactions = useMemo(
+    () => sortTransactions(transactions, "timestamp", sortOrder),
+    [transactions, sortOrder],
+  );
+
+  const totals = useMemo(() => computeTxTotals(transactions), [transactions]);
+
+  const pagination = useMemo(
+    () => paginate(sortedTransactions, page, pageSize),
+    [sortedTransactions, page, pageSize],
+  );
+
+  const goToPage = useCallback(
+    (nextPage: number) => {
+      const next = new URLSearchParams(searchParams);
+      if (nextPage > 1) next.set("page", String(nextPage));
+      else next.delete("page");
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
+
+  // Keep ?page within range when the list shrinks or the sort order changes.
+  // Guard on a non-empty list so the clamp does not fire while data is loading
+  // (an empty list would otherwise reset a deep-linked page back to 1).
+  useEffect(() => {
+    if (sortedTransactions.length > 0 && page > pagination.currentPage) {
+      goToPage(pagination.currentPage);
+    }
+  }, [sortedTransactions.length, page, pagination.currentPage, goToPage]);
+
+  const handleToggleSort = () => {
+    setSortOrder((prev) => (prev === "desc" ? "asc" : "desc"));
+    goToPage(1);
+  };
+
+  const handleExportCsv = useCallback(() => {
+    if (sortedTransactions.length === 0) return;
+    const filename = buildVaultTransactionsFilename(vault?.id ?? id ?? "", new Date());
+    exportTransactionsCsv(sortedTransactions, filename, {
+      explorerUrl: (hash: string) => getExplorerTxUrl(hash, network) ?? "",
     });
-  }, [transactions, sortOrder]);
+    setExportStatus(
+      `Exported ${sortedTransactions.length} ${sortedTransactions.length === 1 ? "transaction" : "transactions"}`,
+    );
+  }, [sortedTransactions, vault?.id, id, network]);
 
   if (!isValidId) {
     return <InvalidIdView id={id ?? ""} />;
@@ -156,23 +216,66 @@ export default function VaultTransactions() {
             </Text>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setSortOrder((prev) => (prev === "desc" ? "asc" : "desc"))}
-            aria-label="Toggle sort order"
-            style={{
-              background: "transparent",
-              border: "1px solid var(--border)",
-              color: "var(--text)",
-              borderRadius: "var(--radius)",
-              padding: "0.4rem 0.8rem",
-              cursor: "pointer",
-              fontSize: 13,
-              fontWeight: 600,
-            }}
-          >
-            Sort: {sortOrder === "desc" ? "Newest first" : "Oldest first"}
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={sortedTransactions.length === 0}
+              title={
+                sortedTransactions.length === 0
+                  ? "No transactions to export"
+                  : "Export all filtered transactions as CSV"
+              }
+              aria-label="Export CSV"
+              style={{
+                background: "transparent",
+                border: "1px solid var(--border)",
+                color: "var(--text)",
+                borderRadius: "var(--radius)",
+                padding: "0.4rem 0.8rem",
+                cursor: sortedTransactions.length === 0 ? "not-allowed" : "pointer",
+                opacity: sortedTransactions.length === 0 ? 0.5 : 1,
+                fontSize: 13,
+                fontWeight: 600,
+              }}
+            >
+              Export CSV
+            </button>
+            {sortedTransactions.length === 0 && (
+              <Text role="caption" as="span" style={{ color: "var(--muted)", fontSize: 12 }}>
+                No transactions to export
+              </Text>
+            )}
+            <button
+              type="button"
+              onClick={handleToggleSort}
+              aria-label="Toggle sort order"
+              style={{
+                background: "transparent",
+                border: "1px solid var(--border)",
+                color: "var(--text)",
+                borderRadius: "var(--radius)",
+                padding: "0.4rem 0.8rem",
+                cursor: "pointer",
+                fontSize: 13,
+                fontWeight: 600,
+              }}
+            >
+              Sort: {sortOrder === "desc" ? "Newest first" : "Oldest first"}
+            </button>
+          </div>
+        </div>
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            marginTop: exportStatus ? "0.5rem" : 0,
+            color: "var(--muted)",
+            fontSize: 12,
+            minHeight: exportStatus ? undefined : 0,
+          }}
+        >
+          {exportStatus}
         </div>
       </div>
 
@@ -180,6 +283,37 @@ export default function VaultTransactions() {
         <div role="alert" style={{ color: "var(--danger)", marginBottom: "1rem" }}>
           {error}
         </div>
+      )}
+
+      {totals.count > 0 && (
+        <dl
+          aria-label="Transaction totals"
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "1.5rem",
+            margin: "0 0 1rem",
+            padding: "1rem 1.25rem",
+            background: "var(--surface)",
+            border: "1px solid var(--border)",
+            borderRadius: "var(--radius)",
+          }}
+        >
+          <div>
+            <dt style={{ color: "var(--muted)", fontSize: 12 }}>Transactions</dt>
+            <dd style={{ margin: 0, fontWeight: 600 }}>
+              {totals.count} {totals.count === 1 ? "transaction" : "transactions"}
+            </dd>
+          </div>
+          <div>
+            <dt style={{ color: "var(--muted)", fontSize: 12 }}>Total amount</dt>
+            <dd style={{ margin: 0, fontWeight: 600 }}>{formatUsdc(totals.totalAmount)} USDC</dd>
+          </div>
+          <div>
+            <dt style={{ color: "var(--muted)", fontSize: 12 }}>Total fees</dt>
+            <dd style={{ margin: 0, fontWeight: 600 }}>{formatUsdc(totals.totalFees)} USDC</dd>
+          </div>
+        </dl>
       )}
 
       {sortedTransactions.length === 0 ? (
@@ -197,16 +331,17 @@ export default function VaultTransactions() {
           </Text>
         </div>
       ) : (
-        <div
-          style={{
-            background: "var(--surface)",
-            border: "1px solid var(--border)",
-            borderRadius: "var(--radius)",
-            padding: "1.25rem",
-          }}
-        >
+        <>
+          <div
+            style={{
+              background: "var(--surface)",
+              border: "1px solid var(--border)",
+              borderRadius: "var(--radius)",
+              padding: "1.25rem",
+            }}
+          >
           <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-            {sortedTransactions.map((tx) => (
+            {pagination.items.map((tx) => (
               <div
                 key={tx.id}
                 data-testid={`vault-tx-${tx.id}`}
@@ -248,7 +383,7 @@ export default function VaultTransactions() {
                       as="span"
                       style={{ color: "var(--text)", fontWeight: 600 }}
                     >
-                      {tx.amount.toLocaleString()} {vault.currency}
+                      {formatUsdc(tx.rawAmount ?? tx.amount)} {vault.currency}
                     </Text>
                   )}
                   <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
@@ -277,20 +412,36 @@ export default function VaultTransactions() {
                     >
                       ⎘
                     </button>
-                    <a
-                      href={getExplorerTxUrl(tx.hash, network)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ color: "var(--accent)", fontSize: 11 }}
-                    >
-                      ↗
-                    </a>
+                    {(() => {
+                      const txUrl = getExplorerTxUrl(tx.hash, network);
+                      return txUrl ? (
+                        <a
+                          href={txUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ color: "var(--accent)", fontSize: 11 }}
+                        >
+                          ↗
+                        </a>
+                      ) : null;
+                    })()}
                   </div>
                 </div>
               </div>
             ))}
           </div>
-        </div>
+          </div>
+
+          {pagination.pageCount > 1 && (
+            <div style={{ marginTop: 24 }}>
+              <Pagination
+                pagination={pagination}
+                onPageChange={goToPage}
+                ariaLabel="Vault transaction pagination"
+              />
+            </div>
+          )}
+        </>
       )}
     </div>
   );
