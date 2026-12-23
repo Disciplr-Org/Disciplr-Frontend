@@ -33,6 +33,33 @@ export default defineConfig({
         ...devices['Desktop Chrome'],
       },
     },
+    // Cross-browser coverage for the user journeys, theme and notifications
+    // specs. Engine-specific features (clipboard, BroadcastChannel/storage,
+    // Intl.RelativeTimeFormat, focus management, .ics downloads) differ from
+    // Chromium. The a11y sweep, outage recovery and verifier batch stay
+    // Chromium-only to keep CI runtime bounded.
+    {
+      name: 'firefox',
+      testMatch: [
+        '**/journeys.spec.ts',
+        '**/theme.spec.ts',
+        '**/notifications.spec.ts',
+      ],
+      use: {
+        ...devices['Desktop Firefox'],
+      },
+    },
+    {
+      name: 'webkit',
+      testMatch: [
+        '**/journeys.spec.ts',
+        '**/theme.spec.ts',
+        '**/notifications.spec.ts',
+      ],
+      use: {
+        ...devices['Desktop Safari'],
+      },
+    },
   ],
   webServer: {
     command: 'pnpm run build && pnpm run preview -- --port 4173 --strictPort',

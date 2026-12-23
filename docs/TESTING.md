@@ -221,6 +221,32 @@ beforeEach(() => {
 If you mock a Zustand hook, clear the mock and provide a fresh return value in
 `beforeEach`, as shown in `src/pages/__tests__/PendingValidations.test.tsx`.
 
+## Playwright Projects
+
+The Playwright config runs three browser projects:
+
+| Project | Specs | Notes |
+| --- | --- | --- |
+| `chromium` | All specs under `e2e/` | Includes the a11y sweep, outage recovery and verifier batch |
+| `firefox` | `journeys.spec.ts`, `theme.spec.ts`, `notifications.spec.ts` | Cross-browser journey coverage |
+| `webkit` | `journeys.spec.ts`, `theme.spec.ts`, `notifications.spec.ts` | Cross-browser journey coverage |
+
+Run one browser locally with `--project`:
+
+```bash
+pnpm run test:e2e -- --project=chromium
+pnpm run test:e2e -- --project=firefox
+pnpm run test:e2e -- --project=webkit
+```
+
+Install the browser binaries once with
+`pnpm exec playwright install chromium firefox webkit` (add `--with-deps` on
+Linux CI). CI installs all three browsers and caches them under one key per
+browser set. If a spec cannot run on an engine for a real reason, skip it with
+`test.skip(browserName === 'webkit', 'reason')` and a comment that explains why;
+do not exclude whole projects. Traces for every failed project are uploaded
+from `test-results/` when the job fails.
+
 ## Design-System Jest Patterns
 
 The design-system package is tested separately because it runs token loaders and
