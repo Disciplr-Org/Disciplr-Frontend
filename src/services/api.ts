@@ -13,9 +13,10 @@ import { formatDate, formatUsdc } from "../utils/format";
 import { withTimeout, ConnectTimeoutError } from "../utils/withTimeout";
 import { logger } from "../utils/logger";
 import { useConnectivityStore } from "./connectivity";
+import { env } from "../config/env";
 
 export const getRawApiBase = (): string | null => {
-  const raw = (import.meta.env?.VITE_API as string | undefined)?.trim();
+  const raw = env.apiBase?.trim();
   return raw ? raw.replace(/\/+$/, "") : null;
 };
 

@@ -19,6 +19,7 @@ import {
 import { setDemoMode } from '../services/vaultService';
 import { resetDemoStore } from '../services/demoStore';
 import { withTimeout, ConnectTimeoutError } from '../utils/withTimeout';
+import { env } from '../config/env';
 
 export type WalletNetwork = 'TESTNET' | 'PUBLIC';
 export type BalanceStatus = 'idle' | 'loading' | 'success' | 'no_trustline' | 'error';
@@ -405,7 +406,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         const startedAt = Date.now();
         connectStartTsRef.current = startedAt;
         dispatch({ type: 'CONNECT_START' });
-        const timeoutMs = resolveConnectTimeoutMs(import.meta.env.VITE_WALLET_CONNECT_TIMEOUT_MS);
+        const timeoutMs = resolveConnectTimeoutMs(env.walletConnectTimeoutMs);
         let wasTimedOut = false;
 
         try {
