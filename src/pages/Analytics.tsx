@@ -7,7 +7,9 @@ import { computeAnalyticsKpis } from '../utils/analyticsKpis'
 import { type Period, parsePeriod, serializePeriod } from '../utils/periodParam'
 import { dedupeByName } from '../utils/analyticsRange'
 import { useAnalyticsExport } from '../hooks/useAnalyticsExport'
+import { useServerExport } from '../hooks/useServerExport'
 import { useAnalyticsData } from '../hooks/useAnalyticsData'
+import { isApiEnabled } from '../services/api'
 
 import { buildAnalyticsSeriesColors, getAnalyticsChartTokens } from './analyticsTheme'
 import type { ChartLegendEntry } from '../components/ChartLegend'
@@ -25,6 +27,7 @@ import { BenchmarkSection } from './analytics/BenchmarkSection'
 import { GoalsSection } from './analytics/GoalsSection'
 import { TeamAnalyticsSection } from './analytics/TeamAnalyticsSection'
 import type { AnalyticsChartProps } from './analytics/chartsIsland'
+import { useT } from '../i18n'
 
 import './Analytics.css'
 
@@ -49,6 +52,7 @@ function useAnalyticsChartTokens() {
 }
 
 export default function Analytics() {
+  const t = useT()
   const chartTokens = useAnalyticsChartTokens()
   const seriesColors = useMemo(() => buildAnalyticsSeriesColors(chartTokens), [chartTokens])
   const prefersReducedMotion = usePrefersReducedMotion()
@@ -60,7 +64,9 @@ export default function Analytics() {
   const [customTo, setCustomTo] = useState('')
   const [goalRate, setGoalRate] = useState('90')
   const [goalCapital, setGoalCapital] = useState('5000')
-  const isDemo = useOptionalWallet()?.isDemo ?? false
+  const wallet = useOptionalWallet()
+  const isDemo = wallet?.isDemo ?? false
+  const walletAddress = wallet?.address ?? null
 
   const setPeriod = useCallback((p: Period) => {
     setPeriodInternal(p)
@@ -134,23 +140,23 @@ export default function Analytics() {
 
   const successLegendEntries = useMemo<ChartLegendEntry[]>(() => showComparison
     ? [
-        { label: 'This Period %', colorKey: 'success', id: 'success' },
-        { label: 'Failed %', colorKey: 'failed', id: 'failed' },
-        { label: 'Prev Period %', colorKey: 'comparison', id: 'comparison' },
+        { label: t('analytics.chart.thisPeriod'), colorKey: 'success', id: 'success' },
+        { label: t('analytics.chart.failed'), colorKey: 'failed', id: 'failed' },
+        { label: t('analytics.chart.prevPeriodPercent'), colorKey: 'comparison', id: 'comparison' },
       ]
     : [
-        { label: 'This Period %', colorKey: 'success', id: 'success' },
-        { label: 'Failed %', colorKey: 'failed', id: 'failed' },
-      ], [showComparison])
+        { label: t('analytics.chart.thisPeriod'), colorKey: 'success', id: 'success' },
+        { label: t('analytics.chart.failed'), colorKey: 'failed', id: 'failed' },
+      ], [showComparison, t])
 
   const capitalLegendEntries = useMemo<ChartLegendEntry[]>(() => showComparison
     ? [
-        { label: 'USDC Locked', colorKey: 'success', id: 'capital' },
-        { label: 'Prev Period', colorKey: 'comparison', id: 'prev-capital' },
+        { label: t('analytics.chart.usdcLocked'), colorKey: 'success', id: 'capital' },
+        { label: t('analytics.chart.prevPeriod'), colorKey: 'comparison', id: 'prev-capital' },
       ]
     : [
-        { label: 'USDC Locked', colorKey: 'success', id: 'capital' },
-      ], [showComparison])
+        { label: t('analytics.chart.usdcLocked'), colorKey: 'success', id: 'capital' },
+      ], [showComparison, t])
 
   // ─── Stable callback for period buttons ───────────────────────────────────
   const handlePeriodClick = useCallback((p: Period) => {
@@ -201,21 +207,20 @@ export default function Analytics() {
     customFrom,
     customTo,
   })
+  const serverExport = useServerExport(walletAddress, !isDemo && isApiEnabled())
 
   return (
     <div className="analytics-page">
       {/* ── Header ── */}
       <div className="analytics-header">
-        <h1 className="analytics-title">Analytics</h1>
-        <p className="analytics-subtitle">
-          Track your vault performance and accountability patterns.
-        </p>
+        <h1 className="analytics-title">{t('analytics.title')}</h1>
+        <p className="analytics-subtitle">{t('analytics.subtitle')}</p>
       </div>
 
       {analyticsError && (
         <div role="alert" style={{ color: 'var(--danger)', marginBottom: '1rem' }}>
-          {analyticsError}{' '}
-          <button type="button" onClick={retryAnalytics}>Retry</button>
+          {t('analytics.loadError')}{' '}
+          <button type="button" onClick={retryAnalytics}>{t('analytics.retry')}</button>
         </div>
       )}
 
@@ -248,6 +253,12 @@ export default function Analytics() {
           csvDisabled={chartData.length === 0}
           isExportLoading={isExportLoading}
           exportError={exportError}
+          onServerExport={serverExport.startExport}
+          onCancelServerExport={serverExport.cancelExport}
+          serverExportDisabled={!walletAddress || isDemo || !isApiEnabled() || serverExport.isRunning}
+          serverExportPhase={serverExport.phase}
+          serverExportProgress={serverExport.progress}
+          serverExportMessage={serverExport.message}
         />
       </div>
 

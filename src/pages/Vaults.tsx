@@ -16,13 +16,17 @@ import {
   VALID_SCOPES,
   VALID_STATUSES,
   VALID_SORTS,
-  PAGE_SIZE,
   type VaultScope,
   type VaultSort,
   type VaultStatusFilter,
 } from "../utils/vaultsQuery";
+import {
+  VAULTS_PAGE_SIZE_OPTIONS,
+  persistVaultsPageSize,
+  readVaultsPageSize,
+} from "../utils/pageSizePref";
 import type { Vault } from "../types/vault";
-import { useOnRecovered } from "../hooks/useOnRecovered";
+import { useCachedQuery } from "../hooks/useCachedQuery";
 import { useT, type MessageKey } from "../i18n";
 
 const SCOPE_LABEL_KEYS: Record<VaultScope, MessageKey> = {
@@ -57,10 +61,19 @@ export default function Vaults() {
   const queryState = useMemo(() => parseVaultsQuery(searchParams), [searchParams]);
   const { scope, status, q, sort, page } = queryState;
 
-  const [vaults, setVaults] = useState<Vault[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [reloadToken, setReloadToken] = useState(0);
+  const [pageSize, setPageSize] = useState(() => readVaultsPageSize());
+  // Vault list via the shared cached-query hook (#1807): subscribes to the
+  // "vaults" cache key so invalidateVaultCaches and focus/recovery
+  // revalidation refresh this view without a manual reload.
+  const { data: vaults, error: queryError, status: queryStatus, refetch } = useCachedQuery<Vault[]>(
+    "vaults",
+    () => listVaults(),
+  );
+  const loading = queryStatus === "pending" && vaults === undefined;
+  const error = queryError ? queryError.message : null;
+  const retry = useCallback(() => {
+    void refetch();
+  }, [refetch]);
 
   // Search input with 200ms debounce
   const [searchInput, setSearchInput] = useState(q);
@@ -78,6 +91,12 @@ export default function Vaults() {
     },
     [queryState, setSearchParams],
   );
+
+  const handlePageSizeChange = (size: number) => {
+    const nextSize = persistVaultsPageSize(size);
+    setPageSize(nextSize);
+    updateQueryParams({ page: 1 });
+  };
 
   const handleSearchChange = (value: string) => {
     setSearchInput(value);
@@ -101,36 +120,9 @@ export default function Vaults() {
   const normalizedUserAddress = isWalletConnected ? address?.trim() : null;
   const requiresWallet = scope === "mine" || scope === "verifying";
 
-  // Data fetching
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-
-    // listVaults has no creator filter; scope ("mine"/"verifying") is applied
-    // client-side by filterVaults below.
-    listVaults()
-      .then((loaded) => {
-        if (!cancelled) {
-          setVaults(loaded);
-          setLoading(false);
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Could not load vaults.");
-          setLoading(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [scope, normalizedUserAddress, reloadToken]);
-
-  const retry = () => {
-    setReloadToken((prev) => prev + 1);
-  };
+  // listVaults has no creator filter; scope ("mine"/"verifying") is applied
+  // client-side by filterVaults below. Fetching, caching, focus revalidation,
+  // and recovery revalidation are handled by useCachedQuery above.
 
   // Filter and sort
   const filteredVaults = useMemo(() => {
@@ -150,8 +142,8 @@ export default function Vaults() {
 
   // Paginate with clamping
   const paginationResult = useMemo(() => {
-    return paginate(sortedVaults, page, PAGE_SIZE);
-  }, [sortedVaults, page]);
+    return paginate(sortedVaults, page, pageSize);
+  }, [sortedVaults, page, pageSize]);
 
   // Clamp page in URL if requested page exceeds valid page count after filtering
   useEffect(() => {
@@ -187,9 +179,6 @@ export default function Vaults() {
     updateQueryParams({ status: nextStatus, page: 1 });
     tabButtonRefs.current[nextIndex]?.focus();
   };
-
-  // Refetch automatically when connectivity recovers.
-  useOnRecovered(retry);
 
   return (
     <div style={{ maxWidth: 1200, margin: "0 auto", padding: "var(--spacing-4)" }}>
@@ -281,6 +270,46 @@ export default function Vaults() {
             ))}
           </select>
         </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <label htmlFor="vault-page-size-select" style={{ fontSize: 14, color: "var(--muted)" }}>
+            Page size:
+          </label>
+          <select
+            id="vault-page-size-select"
+            value={pageSize}
+            onChange={(e) => handlePageSizeChange(Number(e.target.value))}
+            style={{
+              padding: "8px 12px",
+              borderRadius: "var(--radius)",
+              border: "1px solid var(--border)",
+              background: "var(--surface)",
+              color: "var(--text)",
+              font: "inherit",
+              fontSize: 14,
+            }}
+          >
+            {VAULTS_PAGE_SIZE_OPTIONS.map((size) => (
+              <option key={size} value={size}>
+                {size} per page
+              </option>
+            ))}
+          </select>
+          {!loading && !error && paginationResult.totalItems > 0 && (
+            <span
+              aria-live="polite"
+              style={{ fontSize: 14, color: "var(--muted)" }}
+            >
+              Showing{" "}
+              {(paginationResult.currentPage - 1) * paginationResult.pageSize + 1}
+              {"-"}
+              {Math.min(
+                paginationResult.currentPage * paginationResult.pageSize,
+                paginationResult.totalItems,
+              )}{" "}
+              of {paginationResult.totalItems}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Status Filter Tabs */}
@@ -349,7 +378,7 @@ export default function Vaults() {
                 padding: "6px 16px",
                 borderRadius: "var(--radius)",
                 background: "var(--accent)",
-                color: "#fff",
+                color: "var(--accent-fg)",
                 border: "none",
                 cursor: "pointer",
                 font: "inherit",
