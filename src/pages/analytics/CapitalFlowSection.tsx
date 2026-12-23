@@ -5,7 +5,13 @@ import { formatPercentage } from '../../utils/analyticsKpis'
 import { formatUsdc } from '../../utils/format'
 import type { CapitalFlowMetrics } from '../../utils/analyticsKpis'
 import type { AnalyticsSeriesColors } from '../analyticsTheme'
+import { useT } from '../../i18n'
+import { formatCurrency, formatNumber, formatPercent } from '../../utils/format'
 import { Card, SectionTitle } from './AnalyticsPrimitives'
+
+  const t = useT()
+  const amountValue = (amount: number) =>
+    t('analytics.vaultAnalytics.amountValue', { amount: formatCurrency(amount) })
 
 interface CapitalFlowSectionProps {
   flow: CapitalFlowMetrics
@@ -17,7 +23,7 @@ interface CapitalFlowSectionProps {
 export function CapitalFlowSection({ flow, seriesColors, isLoading, hasError }: CapitalFlowSectionProps) {
   return (
     <div className="analytics-section">
-      <SectionTitle>Capital Flow</SectionTitle>
+      <SectionTitle>{t('analytics.capitalFlow.title')}</SectionTitle>
       {isLoading ? (
         <div className="flow-grid" aria-label="Loading capital flow">
           <Skeleton height={120} />

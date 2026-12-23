@@ -7,15 +7,30 @@
 import type { Vault, VaultTransaction, Milestone, VaultStatus } from "../types/vault";
 import type { ValidationTask } from "../Zustand/Store";
 import type { VaultActivityRecord } from "./vaultService";
-import { mapApiVaultsToValidationTasks } from "./validationAdapter";
+import {
+  mapApiVaultsToValidationHistory,
+  mapApiVaultsToValidationTasks,
+} from "./validationAdapter";
 import { verifyCreateIntegrity } from "./createIntegrity";
 import { formatDate, formatUsdc } from "../utils/format";
 import { withTimeout, ConnectTimeoutError } from "../utils/withTimeout";
 import { logger } from "../utils/logger";
 import { useConnectivityStore } from "./connectivity";
+import { getAccessToken, refreshOnce, clearTokens } from "./authSession";
+import { getSession } from "../Zustand/sessionBoundary";
+import { isValidStellarAddress } from "../utils/stellarAddress";
+import {
+  APP_EXPECTED_NETWORK,
+  getNetworkMismatchMessage,
+  isWrongNetworkResponse,
+  toBackendNetworkId,
+} from "../utils/networkMismatch";
+import { isDemoModeActive } from "./demoMode";
+import { env } from "../config/env";
+import { addBreadcrumb, normaliseApiEndpoint } from "../utils/breadcrumbs";
 
 export const getRawApiBase = (): string | null => {
-  const raw = (import.meta.env?.VITE_API as string | undefined)?.trim();
+  const raw = env.apiBase?.trim();
   return raw ? raw.replace(/\/+$/, "") : null;
 };
 
@@ -467,57 +482,267 @@ export function classifyCreateError(err: unknown): "rejected" | "unknown" {
   return "unknown";
 }
 
+/**
+ * Builds optional wallet/network headers for `/transactions` requests.
+ * Returns `{}` when disconnected, in fixture/demo mode, or when values fail
+ * validation. Never log the returned object.
+ */
+export function walletHeaders(): Record<string, string> {
+  if (!isApiEnabled() || isDemoModeActive()) return {};
+  const session = getSession();
+  if (!session.address || !session.network) return {};
+
+  const headers: Record<string, string> = {};
+  const address = session.address.trim();
+  if (isValidStellarAddress(address)) {
+    headers["x-wallet-address"] = address;
+  }
+  const networkId = toBackendNetworkId(session.network);
+  if (networkId) {
+    headers["x-network-id"] = networkId;
+  }
+  return headers;
+}
+
+/**
+ * Records an API failure breadcrumb (#1806): endpoint pattern, status and
+ * attempt count only - never the full URL, ids or response body.
+ */
+function recordApiFailureBreadcrumb(path: string, status: number, attempts: number): void {
+  const endpoint = normaliseApiEndpoint(path);
+  addBreadcrumb({
+    kind: "api",
+    message: `api ${status === 0 ? "network-error" : status} ${endpoint}`,
+    detail: { status, endpoint, attempts },
+  });
+}
+
 async function request<T>(
   path: string,
-  init?: RequestInit & { timeoutMs?: number },
+  init?: RequestInit & { timeoutMs?: number; responseMode?: "data" | "body" },
 ): Promise<T> {
   const baseUrl = getRawApiBase();
   if (!baseUrl) throw new ApiError("API not configured", 0);
-  const { timeoutMs, ...fetchInit } = init ?? {};
-  let res: Response;
-  let attempts: number;
-  try {
-    const result = await fetchWithPolicy(
+  const { timeoutMs, responseMode = "data", ...fetchInit } = init ?? {};
+  const callerSignal = fetchInit.signal ?? undefined;
+
+  const buildHeaders = (): Record<string, string> => {
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      ...((fetchInit.headers as Record<string, string> | undefined) ?? {}),
+    };
+    const token = getAccessToken();
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+    return headers;
+  };
+
+  const doFetch = async () => {
+    return fetchWithPolicy(
       `${baseUrl}${path}`,
       {
         ...fetchInit,
-        headers: { "content-type": "application/json", ...(fetchInit.headers ?? {}) },
+        headers: buildHeaders(),
       },
       timeoutMs !== undefined ? { timeoutMs } : undefined,
     );
+  };
+
+  let res: Response;
+  let attempts: number;
+  try {
+    const result = await doFetch();
     res = result.response;
     attempts = result.attempts;
   } catch (err) {
-    if (isAbortError(err, fetchInit.signal ?? undefined)) {
+    if (isAbortError(err, callerSignal)) {
       throw err;
     }
+    recordApiFailureBreadcrumb(path, 0, err instanceof ApiError ? err.attempts : 1);
     useConnectivityStore.getState().reportApiFailure(0);
     if (err instanceof ApiError) {
       throw err;
     }
     throw new ApiError("Could not reach the Disciplr API.", 0);
   }
+
+  // On 401, attempt a single transparent refresh (never for /auth/* endpoints).
+  if (res.status === 401 && !path.startsWith("/api/auth/")) {
+    try {
+      await refreshOnce();
+    } catch (refreshErr) {
+      if (isAbortError(refreshErr, callerSignal)) {
+        throw refreshErr;
+      }
+      clearTokens();
+      throw new ApiError("Authentication required.", 401, [], undefined, attempts);
+    }
+    if (callerSignal?.aborted) {
+      throw createAbortError(callerSignal);
+    }
+    try {
+      const retry = await doFetch();
+      res = retry.response;
+      attempts = retry.attempts;
+    } catch (err) {
+      if (isAbortError(err, callerSignal)) {
+        throw err;
+      }
+      useConnectivityStore.getState().reportApiFailure(0);
+      if (err instanceof ApiError) throw err;
+      throw new ApiError("Could not reach the Disciplr API.", 0);
+    }
+  }
+
   const rawBody: unknown = await res.json().catch(() => ({}));
   const body = isRecord(rawBody)
     ? (rawBody as { error?: unknown; details?: unknown; data?: T })
     : {};
   if (!res.ok) {
+    if (res.status === 401) {
+      clearTokens();
+    }
     if (res.status >= 500) {
       useConnectivityStore.getState().reportApiFailure(res.status);
     }
+    recordApiFailureBreadcrumb(path, res.status, attempts);
     const serverError = typeof body.error === "string" ? body.error : undefined;
     const details = Array.isArray(body.details)
       ? body.details.filter((detail): detail is string => typeof detail === "string")
       : [];
+    const rawMessage =
+      [serverError, ...details].filter(Boolean).join(": ") || `HTTP ${res.status}`;
+    const message =
+      res.status === 400 && isWrongNetworkResponse(serverError, rawMessage)
+        ? getNetworkMismatchMessage(getSession().network, APP_EXPECTED_NETWORK)
+        : rawMessage;
     throw new ApiError(
-      [serverError, ...details].filter(Boolean).join(": ") || `HTTP ${res.status}`,
+      message,
       res.status,
       details,
       serverError,
       attempts,
     );
   }
-  return body.data as T;
+  return (responseMode === "body" ? rawBody : body.data) as T;
+}
+
+export type ServerExportStatus =
+  | { status: "queued" | "running"; progress?: number }
+  | { status: "completed" }
+  | { status: "failed" };
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export async function apiQueueExport(signal?: AbortSignal): Promise<{ jobId: string }> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const raw = await request<unknown>("/exports/me", {
+    method: "POST",
+    body: "{}",
+    credentials: "include",
+    ...(signal ? { signal } : {}),
+  });
+  const jobId = isRecordValue(raw) ? raw.jobId ?? raw.id : undefined;
+  if (!isNonEmptyString(jobId)) {
+    throw invalidResponseError("/exports/me", ["Expected a non-empty export job id."]);
+  }
+  return { jobId };
+}
+
+export async function apiGetExportStatus(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<ServerExportStatus> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = `/exports/status/${encodeURIComponent(jobId)}`;
+  const raw = await request<unknown>(endpoint, {
+    credentials: "include",
+    ...(signal ? { signal } : {}),
+  });
+  if (!isRecordValue(raw) || typeof raw.status !== "string") {
+    throw invalidResponseError(endpoint, ["Expected an export status."]);
+  }
+
+  const status = raw.status.toLowerCase();
+  if (status === "queued" || status === "pending") {
+    if (raw.progress !== undefined && (typeof raw.progress !== "number" || !Number.isFinite(raw.progress))) {
+      throw invalidResponseError(endpoint, ["Export progress must be a finite number."]);
+    }
+    return {
+      status: "queued",
+      ...(typeof raw.progress === "number" ? { progress: raw.progress } : {}),
+    };
+  }
+  if (status === "running" || status === "processing") {
+    if (raw.progress !== undefined && (typeof raw.progress !== "number" || !Number.isFinite(raw.progress))) {
+      throw invalidResponseError(endpoint, ["Export progress must be a finite number."]);
+    }
+    return {
+      status: "running",
+      ...(typeof raw.progress === "number" ? { progress: raw.progress } : {}),
+    };
+  }
+  if (status === "completed" || status === "complete" || status === "ready") {
+    return { status: "completed" };
+  }
+  if (status === "failed" || status === "error") {
+    return { status: "failed" };
+  }
+  throw invalidResponseError(endpoint, [`Unrecognised export status "${raw.status}".`]);
+}
+
+export async function apiDownloadExport(jobId: string, signal?: AbortSignal): Promise<Blob> {
+  const baseUrl = getRawApiBase();
+  if (!baseUrl) throw new ApiError("API not configured", 0);
+  const endpoint = `/exports/${encodeURIComponent(jobId)}/download`;
+  let response: Response;
+  let attempts: number;
+  try {
+    const result = await fetchWithPolicy(
+      `${baseUrl}${endpoint}`,
+      {
+        credentials: "include",
+        ...(signal ? { signal } : {}),
+      },
+    );
+    response = result.response;
+    attempts = result.attempts;
+  } catch (err) {
+    if (isAbortError(err, signal)) throw err;
+    useConnectivityStore.getState().reportApiFailure(0);
+    if (err instanceof ApiError) throw err;
+    throw new ApiError("Could not reach the Disciplr API.", 0);
+  }
+
+  if (!response.ok) {
+    if (response.status >= 500) {
+      useConnectivityStore.getState().reportApiFailure(response.status);
+    }
+    const rawBody: unknown = await response.json().catch(() => ({}));
+    const body = isRecordValue(rawBody) ? rawBody : {};
+    const serverError = typeof body.error === "string" ? body.error : undefined;
+    const details = Array.isArray(body.details)
+      ? body.details.filter((detail): detail is string => typeof detail === "string")
+      : [];
+    throw new ApiError(
+      [serverError, ...details].filter(Boolean).join(": ") || `HTTP ${response.status}`,
+      response.status,
+      details,
+      serverError,
+      attempts,
+    );
+  }
+  return response.blob();
+}
+
+export function apiRequest<T>(
+  path: string,
+  init?: RequestInit & { timeoutMs?: number },
+): Promise<T> {
+  return request<T>(path, init);
 }
 
 const toTx = (a: ApiActivity): VaultTransaction => ({
@@ -623,7 +848,7 @@ export const apiListVaults = async (
 /** Raw `/transactions` feed (all vaults); callers filter to the vaults they own. */
 export const apiListTransactions = (): Promise<ApiActivity[]> => {
   if (!isApiEnabled()) throw new ApiError("API not configured", 0);
-  return request<ApiActivity[]>("/transactions");
+  return request<ApiActivity[]>("/transactions", { headers: walletHeaders() });
 };
 
 export async function apiGetVault(id: string): Promise<Vault | undefined> {
@@ -725,6 +950,128 @@ export async function apiListPendingValidations(): Promise<ValidationTask[]> {
   return mapApiVaultsToValidationTasks(vaults);
 }
 
+export async function apiListValidationHistory(verifier: string): Promise<ValidationTask[]> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = "/vaults";
+  const [raw, activity] = await Promise.all([
+    request<unknown>(endpoint),
+    apiListActivity(),
+  ]);
+  if (!Array.isArray(raw)) {
+    throw invalidResponseError(endpoint, ["Expected an array of vaults."]);
+  }
+  const vaults: ApiVault[] = [];
+  raw.forEach((item, index) => {
+    const parsed = parseApiVault(item);
+    if (!parsed.ok) {
+      logger.warn("Dropping invalid vault from validation history response", {
+        endpoint,
+        index,
+        issues: parsed.issues,
+      });
+      return;
+    }
+    vaults.push(parsed.value);
+  });
+  return mapApiVaultsToValidationHistory(vaults, activity, verifier);
+}
+
+export interface ApiMilestoneApprovalStatus {
+  approvedCount: number;
+  approvalThreshold: number;
+  isApproved: boolean;
+  approvals: string[];
+}
+
+export function parseApprovalStatus(
+  raw: unknown,
+): ParseResult<ApiMilestoneApprovalStatus> {
+  if (!isRecord(raw)) {
+    return { ok: false, issues: ["Approval status response must be an object."] };
+  }
+  const payload = isRecord(raw.approvalStatus) ? raw.approvalStatus : raw;
+  const issues: string[] = [];
+
+  const approvedCount = payload.approvedCount;
+  const approvalThreshold = payload.approvalThreshold;
+  const isApproved = payload.isApproved;
+  const approvals = payload.approvals;
+
+  if (typeof approvedCount !== "number" || !Number.isFinite(approvedCount)) {
+    issues.push("approvedCount must be a finite number.");
+  }
+  if (typeof approvalThreshold !== "number" || !Number.isFinite(approvalThreshold)) {
+    issues.push("approvalThreshold must be a finite number.");
+  }
+  if (typeof isApproved !== "boolean") {
+    issues.push("isApproved must be a boolean.");
+  }
+  if (!Array.isArray(approvals)) {
+    issues.push("approvals must be an array.");
+  } else if (approvals.some((item) => typeof item !== "string")) {
+    issues.push("approvals must contain only address strings.");
+  }
+
+  if (issues.length > 0) return { ok: false, issues };
+
+  return {
+    ok: true,
+    value: {
+      approvedCount: approvedCount as number,
+      approvalThreshold: approvalThreshold as number,
+      isApproved: isApproved as boolean,
+      approvals: approvals as string[],
+    },
+  };
+}
+
+export async function apiGetApprovalStatus(
+  vaultId: string,
+  milestoneId: string,
+): Promise<ApiMilestoneApprovalStatus> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = `/vaults/${encodeURIComponent(vaultId)}/milestones/${encodeURIComponent(milestoneId)}/approval-status`;
+  const raw = await request<unknown>(endpoint);
+  const parsed = parseApprovalStatus(raw);
+  if (!parsed.ok) {
+    throw invalidResponseError(endpoint, parsed.issues);
+  }
+  return parsed.value;
+}
+
+export interface ApproveMilestoneInput {
+  vaultId: string;
+  milestoneId: string;
+  verifier?: string;
+}
+
+export interface ApproveMilestoneResult {
+  alreadyApproved: boolean;
+}
+
+export async function apiApproveMilestone(
+  input: ApproveMilestoneInput,
+): Promise<ApproveMilestoneResult> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  if (!input.vaultId || !input.milestoneId) {
+    throw new ApiError("Approval is missing API identifiers.", 0);
+  }
+  const endpoint = `/vaults/${encodeURIComponent(input.vaultId)}/milestones/${encodeURIComponent(input.milestoneId)}/approve`;
+  try {
+    await request(endpoint, {
+      method: "POST",
+      body: JSON.stringify({ verifier: input.verifier ?? "" }),
+    });
+    return { alreadyApproved: false };
+  } catch (error) {
+    // A repeated approval is idempotent: treat 409 already-approved as success.
+    if (error instanceof ApiError && error.status === 409) {
+      return { alreadyApproved: true };
+    }
+    throw error;
+  }
+}
+
 export type ValidationDecision = "approve" | "reject";
 
 export interface SubmitValidationInput {
@@ -764,7 +1111,7 @@ export async function apiListActivity(options: ListActivityOptions = {}): Promis
   const query = options.vaultId ? `?vaultId=${encodeURIComponent(options.vaultId)}` : "";
   const txEndpoint = `/transactions${query}`;
   const [rawActs, rawVaults] = await Promise.all([
-    request<unknown>(txEndpoint),
+    request<unknown>(txEndpoint, { headers: walletHeaders() }),
     request<unknown>("/vaults"),
   ]);
   if (!Array.isArray(rawActs)) {
@@ -888,5 +1235,405 @@ export async function apiStats(creator?: string): Promise<ApiStats> {
   if (!parsed.ok) {
     throw invalidResponseError(endpoint, parsed.issues);
   }
+  return parsed.value;
+}
+
+function getRetryAfterSeconds(res: Response): number | null {
+  const header = res.headers.get('retry-after');
+  if (!header) return null;
+  const n = Number(header);
+  if (Number.isFinite(n) && n >= 0) return Math.ceil(n);
+  const date = Date.parse(header);
+  if (Number.isFinite(date)) return Math.max(0, Math.ceil((date - Date.now()) / 1000));
+  return null;
+}
+
+export class PrivacyApiError extends ApiError {
+  retryAfterSeconds: number | null;
+  constructor(message: string, status: number, retryAfterSeconds: number | null = null) {
+    super(message, status);
+    this.name = 'PrivacyApiError';
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+async function privacyRequest(path: string, init: RequestInit & { creator?: string } = {}): Promise<Response> {
+  const baseUrl = getRawApiBase();
+  if (!baseUrl) throw new ApiError('API not configured', 0);
+  const { creator, headers, ...rest } = init;
+  const res = await fetch(`${baseUrl}${path}`, {
+    ...rest,
+    headers: {
+      'content-type': 'application/json',
+      ...(creator ? { 'X-Disciplr-Wallet-Address': creator } : {}),
+      ...(headers ?? {}),
+    },
+  });
+  if (res.status === 429) {
+    const retryAfterSeconds = getRetryAfterSeconds(res);
+    throw new PrivacyApiError(`HTTP 429`, 429, retryAfterSeconds);
+  }
+  if (!res.ok) {
+    const rawBody: unknown = await res.json().catch(() => ({}));
+    const body = isRecord(rawBody) ? (rawBody as { error?: unknown }) : {};
+    const serverError = typeof body.error === 'string' ? body.error : undefined;
+    throw new ApiError(serverError || `HTTP ${res.status}`, res.status);
+  }
+  return res;
+}
+
+export async function apiExportMyData(creator: string): Promise<unknown> {
+  if (!isApiEnabled()) throw new ApiError('API not configured', 0);
+  const endpoint = `/api/privacy/export?creator=${encodeURIComponent(creator)}`;
+  const res = await privacyRequest(endpoint, { method: 'GET', creator });
+  const raw = await res.json().catch(() => null);
+  if (isRecord(raw) && 'data' in raw) return (raw as { data: unknown }).data;
+  return raw;
+}
+
+export async function apiDeleteAccount(creator?: string): Promise<void> {
+  if (!isApiEnabled()) throw new ApiError('API not configured', 0);
+  await privacyRequest('/api/privacy/account', { method: 'DELETE', creator });
+}
+
+export interface ApiNotification {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  category: string;
+  isUrgent: boolean;
+  isRead: boolean;
+  timestamp: string;
+  activityId?: string;
+}
+
+export interface ApiNotificationListOptions {
+  cursor?: string;
+  status?: "all" | "read" | "unread";
+  includeArchived?: boolean;
+  limit?: number;
+}
+
+export interface ApiNotificationListResult {
+  items: ApiNotification[];
+  nextCursor: string | null;
+}
+
+export function parseApiNotification(raw: unknown): ParseResult<ApiNotification> {
+  if (!isRecord(raw)) {
+    return { ok: false, issues: ["Notification must be an object."] };
+  }
+  const issues: string[] = [];
+  if (!isNonEmptyString(raw.id)) {
+    issues.push("Notification id must be a non-empty string.");
+  }
+  if (issues.length > 0) return { ok: false, issues };
+
+  const id = (raw.id as string).trim();
+  const type = isNonEmptyString(raw.type) ? raw.type : "system_announcement";
+  const title = isNonEmptyString(raw.title) ? raw.title : "Notification";
+  const message =
+    typeof raw.message === "string"
+      ? raw.message
+      : typeof raw.body === "string"
+        ? raw.body
+        : "";
+  const category = isNonEmptyString(raw.category) ? raw.category : "system";
+  const isUrgent = Boolean(raw.isUrgent ?? raw.urgent ?? false);
+  const isRead = Boolean(raw.isRead ?? raw.read ?? (typeof raw.readAt === "string" && raw.readAt.length > 0));
+  const rawTs = raw.timestamp ?? raw.createdAt ?? raw.updatedAt;
+  const timestamp =
+    typeof rawTs === "string" && !Number.isNaN(Date.parse(rawTs))
+      ? new Date(rawTs).toISOString()
+      : new Date(0).toISOString();
+  const activityId = isNonEmptyString(raw.activityId) ? raw.activityId.trim() : undefined;
+
+  return {
+    ok: true,
+    value: {
+      id,
+      type,
+      title,
+      message,
+      category,
+      isUrgent,
+      isRead,
+      timestamp,
+      ...(activityId ? { activityId } : {}),
+    },
+  };
+}
+
+export function isApiNotification(raw: unknown): raw is ApiNotification {
+  return parseApiNotification(raw).ok;
+}
+
+export async function apiListNotifications(
+  options: ApiNotificationListOptions = {},
+): Promise<ApiNotificationListResult> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const params = new URLSearchParams();
+  if (options.cursor) params.set("cursor", options.cursor);
+  if (options.status) params.set("status", options.status);
+  if (options.includeArchived !== undefined) {
+    params.set("includeArchived", String(options.includeArchived));
+  }
+  if (typeof options.limit === "number" && Number.isFinite(options.limit)) {
+    params.set("limit", String(options.limit));
+  }
+  const qs = params.toString();
+  const endpoint = `/notifications${qs ? `?${qs}` : ""}`;
+  const raw = await request<unknown>(endpoint);
+
+  let rawItems: unknown[];
+  let nextCursor: string | null = null;
+
+  if (Array.isArray(raw)) {
+    rawItems = raw;
+  } else if (isRecord(raw) && Array.isArray(raw.items)) {
+    rawItems = raw.items;
+    nextCursor = isNonEmptyString(raw.nextCursor) ? raw.nextCursor : null;
+  } else if (isRecord(raw) && Array.isArray(raw.notifications)) {
+    rawItems = raw.notifications;
+    nextCursor = isNonEmptyString(raw.nextCursor) ? raw.nextCursor : null;
+  } else {
+    throw invalidResponseError(endpoint, ["Expected a list of notifications."]);
+  }
+
+  const items: ApiNotification[] = [];
+  rawItems.forEach((entry, index) => {
+    const parsed = parseApiNotification(entry);
+    if (!parsed.ok) {
+      logger.warn("Dropping invalid notification from API response", {
+        endpoint,
+        index,
+        issues: parsed.issues,
+      });
+      return;
+    }
+    items.push(parsed.value);
+  });
+
+  return { items, nextCursor };
+}
+
+export async function apiMarkNotificationRead(id: string): Promise<void> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = `/notifications/${encodeURIComponent(id)}/read`;
+  await request<unknown>(endpoint, { method: "PATCH" });
+}
+
+export async function apiMarkAllNotificationsRead(): Promise<void> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  await request<unknown>("/notifications/read-all", { method: "POST" });
+}
+
+export interface OrgAnalyticsTeamPerformance {
+  creator: string;
+  vaultCount: number;
+  totalAmount: string;
+  successRate: number;
+}
+
+export interface OrgAnalytics {
+  orgId: string;
+  analytics: {
+    totalCapital: string;
+    successRate: number;
+    activeVaults: number;
+    completedVaults: number;
+    failedVaults: number;
+  };
+  teamPerformance: OrgAnalyticsTeamPerformance[];
+  generatedAt: string;
+}
+
+export interface OrgRiskAnalytics {
+  orgId: string;
+  generatedAt: string;
+  range: { startDate: string; endDate: string };
+  analytics: {
+    totalVaults: number;
+    activeVaults: number;
+    resolvedVaults: number;
+    slashedVaults: number;
+    slashRate: number;
+    capitalAtRisk: string;
+  };
+}
+
+function parseNonNegativeInteger(value: unknown): number | null {
+  if (!isFiniteNumericValue(value)) return null;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function parseRatio(value: unknown): number | null {
+  if (!isFiniteNumericValue(value)) return null;
+  const parsed = Number(value);
+  return parsed >= 0 && parsed <= 1 ? parsed : null;
+}
+
+function normalizeUsdcAmount(value: unknown): string | null {
+  if (!isFiniteNumericValue(value)) return null;
+  const amount = String(value).trim();
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(amount);
+  if (!match || (!match[2] && !match[3])) return null;
+
+  const exponent = Number(match[4] ?? 0);
+  if (!Number.isInteger(exponent) || Math.abs(exponent) > 100) return null;
+  const digits = `${match[2]}${match[3] ?? ""}` || "0";
+  const decimalIndex = match[2].length + exponent;
+  const integer = decimalIndex <= 0
+    ? "0"
+    : decimalIndex >= digits.length
+      ? `${digits}${"0".repeat(decimalIndex - digits.length)}`
+      : digits.slice(0, decimalIndex);
+  const fractional = decimalIndex <= 0
+    ? `${"0".repeat(-decimalIndex)}${digits}`
+    : decimalIndex >= digits.length
+      ? ""
+      : digits.slice(decimalIndex);
+  const normalizedFraction = fractional.replace(/0+$/, "");
+  if (normalizedFraction.length > 7) return null;
+  return `${match[1]}${integer}${normalizedFraction ? `.${normalizedFraction}` : ""}`;
+}
+
+export function parseApiOrgAnalytics(raw: unknown): ParseResult<OrgAnalytics> {
+  if (!isRecord(raw) || !isRecord(raw.analytics) || !Array.isArray(raw.teamPerformance)) {
+    return { ok: false, issues: ["Organization analytics must include analytics and teamPerformance."] };
+  }
+
+  const issues: string[] = [];
+  const summary = raw.analytics;
+  if (!isNonEmptyString(raw.orgId)) issues.push("Organization analytics orgId must be a non-empty string.");
+  const totalCapital = normalizeUsdcAmount(summary.totalCapital);
+  if (totalCapital === null) issues.push("Organization totalCapital must be a valid USDC amount.");
+  const successRate = parseRatio(summary.successRate);
+  if (successRate === null) issues.push("Organization successRate must be a ratio between 0 and 1.");
+  const activeVaults = parseNonNegativeInteger(summary.activeVaults);
+  if (activeVaults === null) issues.push("Organization activeVaults must be a non-negative integer.");
+  const completedVaults = parseNonNegativeInteger(summary.completedVaults);
+  if (completedVaults === null) issues.push("Organization completedVaults must be a non-negative integer.");
+  const failedVaults = parseNonNegativeInteger(summary.failedVaults);
+  if (failedVaults === null) issues.push("Organization failedVaults must be a non-negative integer.");
+  if (!isNonEmptyString(raw.generatedAt)) issues.push("Organization generatedAt must be a non-empty string.");
+
+  const teamPerformance: OrgAnalyticsTeamPerformance[] = [];
+  raw.teamPerformance.forEach((entry, index) => {
+    if (!isRecord(entry)) {
+      issues.push(`teamPerformance[${index}] must be an object.`);
+      return;
+    }
+    const vaultCount = parseNonNegativeInteger(entry.vaultCount);
+    const memberSuccessRate = parseRatio(entry.successRate);
+    if (!isNonEmptyString(entry.creator)) issues.push(`teamPerformance[${index}].creator must be a non-empty string.`);
+    if (vaultCount === null) issues.push(`teamPerformance[${index}].vaultCount must be a non-negative integer.`);
+    const totalAmount = normalizeUsdcAmount(entry.totalAmount);
+    if (totalAmount === null) issues.push(`teamPerformance[${index}].totalAmount must be a valid USDC amount.`);
+    if (memberSuccessRate === null) issues.push(`teamPerformance[${index}].successRate must be a ratio between 0 and 1.`);
+    if (isNonEmptyString(entry.creator) && vaultCount !== null && totalAmount !== null && memberSuccessRate !== null) {
+      teamPerformance.push({
+        creator: entry.creator,
+        vaultCount,
+        totalAmount,
+        successRate: memberSuccessRate,
+      });
+    }
+  });
+
+  if (issues.length > 0) return { ok: false, issues };
+  return {
+    ok: true,
+    value: {
+      orgId: raw.orgId as string,
+      analytics: {
+        totalCapital: totalCapital as string,
+        successRate: successRate as number,
+        activeVaults: activeVaults as number,
+        completedVaults: completedVaults as number,
+        failedVaults: failedVaults as number,
+      },
+      teamPerformance,
+      generatedAt: raw.generatedAt as string,
+    },
+  };
+}
+
+export function parseApiOrgRiskAnalytics(raw: unknown): ParseResult<OrgRiskAnalytics> {
+  if (!isRecord(raw) || !isRecord(raw.analytics) || !isRecord(raw.range)) {
+    return { ok: false, issues: ["Organization risk analytics must include analytics and range."] };
+  }
+
+  const issues: string[] = [];
+  const analytics = raw.analytics;
+  if (!isNonEmptyString(raw.orgId)) issues.push("Organization risk orgId must be a non-empty string.");
+  if (!isNonEmptyString(raw.generatedAt)) issues.push("Organization risk generatedAt must be a non-empty string.");
+  if (!isNonEmptyString(raw.range.startDate)) issues.push("Organization risk range startDate must be a non-empty string.");
+  if (!isNonEmptyString(raw.range.endDate)) issues.push("Organization risk range endDate must be a non-empty string.");
+
+  const counts = {
+    totalVaults: parseNonNegativeInteger(analytics.totalVaults),
+    activeVaults: parseNonNegativeInteger(analytics.activeVaults),
+    resolvedVaults: parseNonNegativeInteger(analytics.resolvedVaults),
+    slashedVaults: parseNonNegativeInteger(analytics.slashedVaults),
+  };
+  for (const [field, value] of Object.entries(counts)) {
+    if (value === null) issues.push(`Organization risk ${field} must be a non-negative integer.`);
+  }
+  const slashRate = parseRatio(analytics.slashRate);
+  if (slashRate === null) issues.push("Organization risk slashRate must be a ratio between 0 and 1.");
+  const capitalAtRisk = normalizeUsdcAmount(analytics.capitalAtRisk);
+  if (capitalAtRisk === null) issues.push("Organization capitalAtRisk must be a valid USDC amount.");
+
+  if (issues.length > 0) return { ok: false, issues };
+  return {
+    ok: true,
+    value: {
+      orgId: raw.orgId as string,
+      generatedAt: raw.generatedAt as string,
+      range: {
+        startDate: raw.range.startDate as string,
+        endDate: raw.range.endDate as string,
+      },
+      analytics: {
+        totalVaults: counts.totalVaults as number,
+        activeVaults: counts.activeVaults as number,
+        resolvedVaults: counts.resolvedVaults as number,
+        slashedVaults: counts.slashedVaults as number,
+        slashRate: slashRate as number,
+        capitalAtRisk: capitalAtRisk as string,
+      },
+    },
+  };
+}
+
+export async function apiGetOrgAnalytics(orgId: string, signal?: AbortSignal): Promise<OrgAnalytics> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = `/organizations/${encodeURIComponent(orgId)}/analytics`;
+  const raw = await request<unknown>(endpoint, { signal, responseMode: "body" });
+  const parsed = parseApiOrgAnalytics(raw);
+  if (!parsed.ok) throw invalidResponseError(endpoint, parsed.issues);
+  if (parsed.value.orgId !== orgId) throw invalidResponseError(endpoint, ["Response orgId does not match the requested organization."]);
+  return parsed.value;
+}
+
+export async function apiGetOrgRisk(
+  orgId: string,
+  range?: { from?: string; to?: string },
+  signal?: AbortSignal,
+): Promise<OrgRiskAnalytics> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const query = new URLSearchParams();
+  if (range?.from) query.set("startDate", range.from);
+  if (range?.to) query.set("endDate", range.to);
+  const queryString = query.toString();
+  const suffix = queryString ? `?${queryString}` : "";
+  const endpoint = `/organizations/${encodeURIComponent(orgId)}/analytics/risk${suffix}`;
+  const raw = await request<unknown>(endpoint, { signal, responseMode: "body" });
+  const parsed = parseApiOrgRiskAnalytics(raw);
+  if (!parsed.ok) throw invalidResponseError(endpoint, parsed.issues);
+  if (parsed.value.orgId !== orgId) throw invalidResponseError(endpoint, ["Response orgId does not match the requested organization."]);
   return parsed.value;
 }
