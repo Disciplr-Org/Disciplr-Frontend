@@ -6,7 +6,12 @@ import {
   type SubmitValidationInput,
   type ValidationDecision,
 } from "../services/api";
-import { listPendingValidations, submitValidation } from "../services/vaultService";
+import {
+  getMilestoneApprovalStatus,
+  listPendingValidations,
+  submitMilestoneApproval,
+  submitValidation,
+} from "../services/vaultService";
 import { createSingleFlightRunner, type SingleFlightRunner } from "../utils/singleFlight";
 import { logger } from "../utils/logger";
 
@@ -114,14 +119,19 @@ export type ValidationDecisionOutcome = {
   id: string;
   ok: boolean;
   error?: string;
+  info?: string;
 };
+
+const ALREADY_APPROVED_MESSAGE = 'You have already approved this milestone.';
+
+type SubmissionResult = { alreadyApproved?: boolean };
 
 type QueueLoadOptions = { force?: boolean };
 
 type VerifierStoreType = {
   pendingValidations: ValidationTask[];
   validationHistory: ValidationTask[];
-  approveValidation: (id: string, notes?: string) => void | Promise<void>;
+  approveValidation: (id: string, notes?: string) => void | Promise<void | string>;
   rejectValidation: (id: string, notes?: string) => void | Promise<void>;
   batchApprove: (ids: string[], notes?: string) => void | Promise<ValidationDecisionOutcome[]>;
   batchReject: (ids: string[], notes?: string) => void | Promise<ValidationDecisionOutcome[]>;
@@ -130,12 +140,35 @@ type VerifierStoreType = {
 
 // Mock initial data lives in src/fixtures/validations.ts (imported at top).
 
-const submissionRunners = new Map<string, SingleFlightRunner<[SubmitValidationInput], void>>();
+const submissionRunners = new Map<string, SingleFlightRunner<[SubmitValidationInput], SubmissionResult>>();
 
-function getSubmissionRunner(taskId: string): SingleFlightRunner<[SubmitValidationInput], void> {
+async function submitDecisionInput(input: SubmitValidationInput): Promise<SubmissionResult> {
+  if (input.decision === 'approve') {
+    let threshold = 1;
+    try {
+      const status = await getMilestoneApprovalStatus(input.vaultId, input.milestoneId);
+      threshold = status.approvalThreshold;
+    } catch {
+      // Fall back to the existing single-verifier validate path.
+      threshold = 1;
+    }
+    if (threshold > 1) {
+      const result = await submitMilestoneApproval({
+        vaultId: input.vaultId,
+        milestoneId: input.milestoneId,
+        verifier: input.verifier,
+      });
+      return { alreadyApproved: result.alreadyApproved };
+    }
+  }
+  await submitValidation(input);
+  return {};
+}
+
+function getSubmissionRunner(taskId: string): SingleFlightRunner<[SubmitValidationInput], SubmissionResult> {
   let runner = submissionRunners.get(taskId);
   if (!runner) {
-    runner = createSingleFlightRunner((input: SubmitValidationInput) => submitValidation(input));
+    runner = createSingleFlightRunner((input: SubmitValidationInput) => submitDecisionInput(input));
     submissionRunners.set(taskId, runner);
   }
   return runner;
@@ -220,7 +253,7 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
     const outcomes = await Promise.all(
       targets.map(async (task): Promise<ValidationDecisionOutcome> => {
         try {
-          await getSubmissionRunner(task.id).run({
+          const result = await getSubmissionRunner(task.id).run({
             id: task.id,
             vaultId: task.vaultId ?? task.id,
             milestoneId: task.milestoneId ?? task.id,
@@ -228,7 +261,11 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
             notes,
             verifier: task.assignedVerifier,
           });
-          return { id: task.id, ok: true };
+          return {
+            id: task.id,
+            ok: true,
+            ...(result?.alreadyApproved ? { info: ALREADY_APPROVED_MESSAGE } : {}),
+          };
         } catch (error) {
           return { id: task.id, ok: false, error: errorMessage(error) };
         }
@@ -256,6 +293,7 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
       return submitDecisions([id], 'approve', notes).then((outcomes) => {
         const failed = outcomes.find((outcome) => !outcome.ok);
         if (failed) throw new Error(failed.error ?? `Unable to approve ${id}.`);
+        return outcomes.find((outcome) => outcome.info)?.info;
       });
     },
 
