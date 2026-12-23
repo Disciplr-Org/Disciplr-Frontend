@@ -130,4 +130,43 @@ export const es: PartialMessageCatalog = {
   'vaults.empty.message': 'No se encontraron bóvedas que coincidan con tus filtros.',
   'vaults.empty.cta': 'Crear una nueva bóveda',
   'vaults.paginationAria': 'Paginación de bóvedas',
+
+  // Docs page
+  'docs.title': 'Documentación',
+  'docs.intro':
+    'Disciplr convierte un compromiso en una bóveda: bloquea USDC vinculados a hitos, deja que un verificador confirme el progreso y los fondos se liberan a tu destino de éxito o se redirigen a un destino de fallo que elegiste de antemano.',
+  'docs.howItWorks.title': 'Cómo funciona',
+  'docs.howItWorks.connect':
+    '<b>Conecta</b> una billetera Freighter en la testnet de Stellar o elige la <i>cuenta demo</i> integrada (no necesitas billetera).',
+  'docs.howItWorks.create':
+    '<b>Crea una bóveda</b> en <createLink>Crear Bóveda</createLink>: monto, fecha límite, hitos y las direcciones de destino de éxito y de fallo.',
+  'docs.howItWorks.validate':
+    '<b>Valida los hitos</b> desde la página de la bóveda. Cuando todos los hitos están validados, la bóveda se completa y los fondos se liberan a la dirección de éxito.',
+  'docs.howItWorks.cancel':
+    '<b>Cancela o incumple</b> el compromiso y los fondos se redirigen a la dirección de fallo.',
+  'docs.pages.title': 'Páginas',
+  'docs.pages.dashboard':
+    '<dashboardLink>Panel</dashboardLink>: totales, próximas fechas límite, bóvedas en riesgo y actividad reciente.',
+  'docs.pages.vaults':
+    '<vaultsLink>Bóvedas</vaultsLink>: todas las bóvedas con filtros por estado. Abre una para ver sus hitos, cronología y acciones.',
+  'docs.pages.transactions':
+    '<transactionsLink>Transacciones</transactionsLink>: eventos de creación, validación, liberación y redirección.',
+  'docs.pages.verifier':
+    '<verifierLink>Verificador</verifierLink>: cola e historial para quienes validan los hitos de otras personas.',
+  'docs.pages.analytics':
+    '<analyticsLink>Analíticas</analyticsLink>: gráficos de todas las bóvedas. <helpLink>Ayuda</helpLink>: preguntas frecuentes y búsqueda.',
+  'docs.api.title': 'API',
+  'docs.api.body':
+    'La aplicación se comunica con la API pública de Disciplr ({envVar}). Explórala en {apiUrl} o descarga la <specLink>especificación OpenAPI</specLink>.',
+  'docs.runLocally.title': 'Ejecutar en local',
+  'docs.runLocally.offline':
+    'Sin {envVar}, la aplicación funciona sin conexión con datos de ejemplo incluidos.',
+  'docs.demo.title': 'Limitaciones de la demo',
+  'docs.demo.body':
+    'Este despliegue es una demo en testnet. La API simula la liquidación de las bóvedas (no se mueven fondos reales) y la cuenta demo te convierte en tu propio verificador para que puedas recorrer todo el flujo por tu cuenta.',
+  'docs.copy.api': 'Copiar comandos de ejemplo de la API',
+  'docs.copy.setup': 'Copiar comando de configuración',
+  'docs.copy.copied': 'Copiado',
+  'docs.copy.failed':
+    'No se pudo copiar. Selecciona el texto y cópialo manualmente.',
 };

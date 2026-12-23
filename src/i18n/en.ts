@@ -133,4 +133,44 @@ export const en = {
   'vaults.empty.message': 'No vaults found matching your filters.',
   'vaults.empty.cta': 'Create a new vault',
   'vaults.paginationAria': 'Vaults pagination',
+
+  // Docs page
+  // `<name>…</name>` marks inline markup and `{name}` marks verbatim code or URLs;
+  // both are filled in by `Docs.tsx` and must be kept in every translation.
+  'docs.title': 'Documentation',
+  'docs.intro':
+    'Disciplr turns a commitment into a vault: lock USDC against milestones, let a verifier confirm progress, and funds release to your success destination or redirect to a failure destination you chose in advance.',
+  'docs.howItWorks.title': 'How it works',
+  'docs.howItWorks.connect':
+    '<b>Connect</b> a Freighter wallet on Stellar testnet, or choose the built-in <i>Demo account</i> (no wallet needed).',
+  'docs.howItWorks.create':
+    '<b>Create a vault</b> at <createLink>Create Vault</createLink>: amount, deadline, milestones, and the success and failure destination addresses.',
+  'docs.howItWorks.validate':
+    '<b>Validate milestones</b> from the vault page. When every milestone is validated the vault completes and funds release to the success address.',
+  'docs.howItWorks.cancel':
+    '<b>Cancel or miss</b> the commitment and funds redirect to the failure address.',
+  'docs.pages.title': 'Pages',
+  'docs.pages.dashboard':
+    '<dashboardLink>Dashboard</dashboardLink>: totals, upcoming deadlines, at-risk vaults, recent activity.',
+  'docs.pages.vaults':
+    '<vaultsLink>Vaults</vaultsLink>: every vault with status filters. Open one for milestones, timeline and actions.',
+  'docs.pages.transactions':
+    '<transactionsLink>Transactions</transactionsLink>: create, validate, release and redirect events.',
+  'docs.pages.verifier':
+    "<verifierLink>Verifier</verifierLink>: queue and history for people validating other people's milestones.",
+  'docs.pages.analytics':
+    '<analyticsLink>Analytics</analyticsLink>: charts across vaults. <helpLink>Help</helpLink>: FAQs and search.',
+  'docs.api.title': 'API',
+  'docs.api.body':
+    'The app talks to the public Disciplr API ({envVar}). Browse it at {apiUrl}, or fetch the <specLink>OpenAPI spec</specLink>.',
+  'docs.runLocally.title': 'Run locally',
+  'docs.runLocally.offline':
+    'Without {envVar} the app runs offline on bundled sample data.',
+  'docs.demo.title': 'Demo limitations',
+  'docs.demo.body':
+    'This deployment is a testnet demo. Vault settlement is simulated by the API (no real funds move), and the demo account makes you your own verifier so you can walk through the full flow alone.',
+  'docs.copy.api': 'Copy API example commands',
+  'docs.copy.setup': 'Copy setup command',
+  'docs.copy.copied': 'Copied',
+  'docs.copy.failed': 'Could not copy. Select the text and copy it manually.',
 } as const;
