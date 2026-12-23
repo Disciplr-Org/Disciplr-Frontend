@@ -121,10 +121,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return 'system';
   });
 
-  // Counter bumped on every OS change to force re-computation of resolved theme
-  const [osTick, setOsTick] = useState(0);
+  const [systemTheme, setSystemTheme] = useState<Theme>(getSystemTheme);
 
-  const theme = useMemo(() => resolveTheme(preference), [preference, osTick]);
+  const theme = useMemo(
+    () => preference === 'system' ? systemTheme : preference,
+    [preference, systemTheme],
+  );
 
   // Apply data-theme, style.colorScheme, and theme-color meta whenever theme changes
   useEffect(() => {
@@ -160,8 +162,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     const handleChange = () => {
       if (preference === 'system') {
-        // Bump osTick to force re-computation of resolved theme
-        setOsTick((t) => t + 1);
+        setSystemTheme(getSystemTheme());
       }
     };
     mediaQuery.addEventListener('change', handleChange);
