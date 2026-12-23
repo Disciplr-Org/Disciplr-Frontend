@@ -133,4 +133,44 @@ export const en = {
   'vaults.empty.message': 'No vaults found matching your filters.',
   'vaults.empty.cta': 'Create a new vault',
   'vaults.paginationAria': 'Vaults pagination',
+
+  // Status banners
+  'banner.connectivity.offline':
+    "You're offline. Check your internet connection.",
+  'banner.connectivity.apiDown':
+    'Disciplr service is unavailable, retrying…',
+  'banner.connectivity.since': ' · since {time}',
+  'banner.connectivity.retry': 'Retry now',
+  'banner.connectivity.retrying': 'Retrying…',
+
+  'banner.networkMismatch.title': 'Wrong wallet network.',
+  'banner.networkMismatch.body':
+    'Freighter is on {actual}, but Disciplr expects {expected}. Switch Freighter before creating or validating vaults.',
+  'banner.networkMismatch.switchAria': 'Switch Freighter network',
+  'banner.networkMismatch.switchCta': 'Switch network',
+  'banner.networkMismatch.dismissAria': 'Dismiss network mismatch warning',
+
+  'banner.trustline.prefix':
+    'Your wallet has no USDC trustline. To receive USDC, add a trustline to',
+  'banner.trustline.suffix':
+    'using Stellar Laboratory or your wallet app.',
+  'banner.trustline.dismissAria': 'Dismiss trustline banner',
+
+  'banner.networkFooter.ariaLabel': 'Network information',
+  'banner.networkFooter.networkAria': 'Network: {network}',
+  'banner.networkFooter.contractAria': 'Contract address: {address}',
+  'banner.networkFooter.explorerAria':
+    'View contract {address} on Stellar {network} explorer',
+  'banner.networkFooter.viewOnExplorer': 'View on Explorer ↗',
+
+  // Error boundary fallback
+  'error.badge': '500 error',
+  'error.title': 'Something went wrong',
+  'error.body':
+    "We couldn't complete that request. Please try again, or contact support with the reference ID below.",
+  'error.referenceIdLabel': 'Reference ID',
+  'error.referenceUnavailable': 'Unavailable',
+  'error.tryAgain': 'Try again',
+  'error.refresh': 'Refresh',
+  'error.contactSupport': 'Contact support',
 } as const;
