@@ -505,7 +505,7 @@ export default function PendingValidations() {
                     <td className="p-4">
                       <input
                         type="checkbox"
-                        aria-label={`Select ${task.vaultName}`}
+                        aria-label={`Select ${task.vaultName} – ${task.milestone}`}
                         checked={checked}
                         onChange={() => toggleOne(task.id)}
                         className="h-4 w-4 cursor-pointer accent-[var(--accent)]"
