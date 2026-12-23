@@ -518,6 +518,116 @@ async function request<T>(
   return body.data as T;
 }
 
+export type ServerExportStatus =
+  | { status: "queued" | "running"; progress?: number }
+  | { status: "completed" }
+  | { status: "failed" };
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export async function apiQueueExport(signal?: AbortSignal): Promise<{ jobId: string }> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const raw = await request<unknown>("/exports/me", {
+    method: "POST",
+    body: "{}",
+    credentials: "include",
+    ...(signal ? { signal } : {}),
+  });
+  const jobId = isRecordValue(raw) ? raw.jobId ?? raw.id : undefined;
+  if (!isNonEmptyString(jobId)) {
+    throw invalidResponseError("/exports/me", ["Expected a non-empty export job id."]);
+  }
+  return { jobId };
+}
+
+export async function apiGetExportStatus(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<ServerExportStatus> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = `/exports/status/${encodeURIComponent(jobId)}`;
+  const raw = await request<unknown>(endpoint, {
+    credentials: "include",
+    ...(signal ? { signal } : {}),
+  });
+  if (!isRecordValue(raw) || typeof raw.status !== "string") {
+    throw invalidResponseError(endpoint, ["Expected an export status."]);
+  }
+
+  const status = raw.status.toLowerCase();
+  if (status === "queued" || status === "pending") {
+    if (raw.progress !== undefined && (typeof raw.progress !== "number" || !Number.isFinite(raw.progress))) {
+      throw invalidResponseError(endpoint, ["Export progress must be a finite number."]);
+    }
+    return {
+      status: "queued",
+      ...(typeof raw.progress === "number" ? { progress: raw.progress } : {}),
+    };
+  }
+  if (status === "running" || status === "processing") {
+    if (raw.progress !== undefined && (typeof raw.progress !== "number" || !Number.isFinite(raw.progress))) {
+      throw invalidResponseError(endpoint, ["Export progress must be a finite number."]);
+    }
+    return {
+      status: "running",
+      ...(typeof raw.progress === "number" ? { progress: raw.progress } : {}),
+    };
+  }
+  if (status === "completed" || status === "complete" || status === "ready") {
+    return { status: "completed" };
+  }
+  if (status === "failed" || status === "error") {
+    return { status: "failed" };
+  }
+  throw invalidResponseError(endpoint, [`Unrecognised export status "${raw.status}".`]);
+}
+
+export async function apiDownloadExport(jobId: string, signal?: AbortSignal): Promise<Blob> {
+  const baseUrl = getRawApiBase();
+  if (!baseUrl) throw new ApiError("API not configured", 0);
+  const endpoint = `/exports/${encodeURIComponent(jobId)}/download`;
+  let response: Response;
+  let attempts: number;
+  try {
+    const result = await fetchWithPolicy(
+      `${baseUrl}${endpoint}`,
+      {
+        credentials: "include",
+        ...(signal ? { signal } : {}),
+      },
+    );
+    response = result.response;
+    attempts = result.attempts;
+  } catch (err) {
+    if (isAbortError(err, signal)) throw err;
+    useConnectivityStore.getState().reportApiFailure(0);
+    if (err instanceof ApiError) throw err;
+    throw new ApiError("Could not reach the Disciplr API.", 0);
+  }
+
+  if (!response.ok) {
+    if (response.status >= 500) {
+      useConnectivityStore.getState().reportApiFailure(response.status);
+    }
+    const rawBody: unknown = await response.json().catch(() => ({}));
+    const body = isRecordValue(rawBody) ? rawBody : {};
+    const serverError = typeof body.error === "string" ? body.error : undefined;
+    const details = Array.isArray(body.details)
+      ? body.details.filter((detail): detail is string => typeof detail === "string")
+      : [];
+    throw new ApiError(
+      [serverError, ...details].filter(Boolean).join(": ") || `HTTP ${response.status}`,
+      response.status,
+      details,
+      serverError,
+      attempts,
+    );
+  }
+  return response.blob();
+}
+
 const toTx = (a: ApiActivity): VaultTransaction => ({
   id: a.id,
   type: normalizeActivityType(a.type),
