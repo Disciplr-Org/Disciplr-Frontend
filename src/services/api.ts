@@ -13,6 +13,16 @@ import { formatDate, formatUsdc } from "../utils/format";
 import { withTimeout, ConnectTimeoutError } from "../utils/withTimeout";
 import { logger } from "../utils/logger";
 import { useConnectivityStore } from "./connectivity";
+import { getAccessToken, refreshOnce, clearTokens } from "./authSession";
+import { getSession } from "../Zustand/sessionBoundary";
+import { isValidStellarAddress } from "../utils/stellarAddress";
+import {
+  APP_EXPECTED_NETWORK,
+  getNetworkMismatchMessage,
+  isWrongNetworkResponse,
+  toBackendNetworkId,
+} from "../utils/networkMismatch";
+import { isDemoModeActive } from "./demoMode";
 
 export const getRawApiBase = (): string | null => {
   const raw = (import.meta.env?.VITE_API as string | undefined)?.trim();
@@ -465,6 +475,28 @@ export function classifyCreateError(err: unknown): "rejected" | "unknown" {
   return "unknown";
 }
 
+/**
+ * Builds optional wallet/network headers for `/transactions` requests.
+ * Returns `{}` when disconnected, in fixture/demo mode, or when values fail
+ * validation. Never log the returned object.
+ */
+export function walletHeaders(): Record<string, string> {
+  if (!isApiEnabled() || isDemoModeActive()) return {};
+  const session = getSession();
+  if (!session.address || !session.network) return {};
+
+  const headers: Record<string, string> = {};
+  const address = session.address.trim();
+  if (isValidStellarAddress(address)) {
+    headers["x-wallet-address"] = address;
+  }
+  const networkId = toBackendNetworkId(session.network);
+  if (networkId) {
+    headers["x-network-id"] = networkId;
+  }
+  return headers;
+}
+
 async function request<T>(
   path: string,
   init?: RequestInit & { timeoutMs?: number },
@@ -472,21 +504,39 @@ async function request<T>(
   const baseUrl = getRawApiBase();
   if (!baseUrl) throw new ApiError("API not configured", 0);
   const { timeoutMs, ...fetchInit } = init ?? {};
-  let res: Response;
-  let attempts: number;
-  try {
-    const result = await fetchWithPolicy(
+  const callerSignal = fetchInit.signal ?? undefined;
+
+  const buildHeaders = (): Record<string, string> => {
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      ...((fetchInit.headers as Record<string, string> | undefined) ?? {}),
+    };
+    const token = getAccessToken();
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+    return headers;
+  };
+
+  const doFetch = async () => {
+    return fetchWithPolicy(
       `${baseUrl}${path}`,
       {
         ...fetchInit,
-        headers: { "content-type": "application/json", ...(fetchInit.headers ?? {}) },
+        headers: buildHeaders(),
       },
       timeoutMs !== undefined ? { timeoutMs } : undefined,
     );
+  };
+
+  let res: Response;
+  let attempts: number;
+  try {
+    const result = await doFetch();
     res = result.response;
     attempts = result.attempts;
   } catch (err) {
-    if (isAbortError(err, fetchInit.signal ?? undefined)) {
+    if (isAbortError(err, callerSignal)) {
       throw err;
     }
     useConnectivityStore.getState().reportApiFailure(0);
@@ -495,11 +545,43 @@ async function request<T>(
     }
     throw new ApiError("Could not reach the Disciplr API.", 0);
   }
+
+  // On 401, attempt a single transparent refresh (never for /auth/* endpoints).
+  if (res.status === 401 && !path.startsWith("/api/auth/")) {
+    try {
+      await refreshOnce();
+    } catch (refreshErr) {
+      if (isAbortError(refreshErr, callerSignal)) {
+        throw refreshErr;
+      }
+      clearTokens();
+      throw new ApiError("Authentication required.", 401, [], undefined, attempts);
+    }
+    if (callerSignal?.aborted) {
+      throw createAbortError(callerSignal);
+    }
+    try {
+      const retry = await doFetch();
+      res = retry.response;
+      attempts = retry.attempts;
+    } catch (err) {
+      if (isAbortError(err, callerSignal)) {
+        throw err;
+      }
+      useConnectivityStore.getState().reportApiFailure(0);
+      if (err instanceof ApiError) throw err;
+      throw new ApiError("Could not reach the Disciplr API.", 0);
+    }
+  }
+
   const rawBody: unknown = await res.json().catch(() => ({}));
   const body = isRecord(rawBody)
     ? (rawBody as { error?: unknown; details?: unknown; data?: T })
     : {};
   if (!res.ok) {
+    if (res.status === 401) {
+      clearTokens();
+    }
     if (res.status >= 500) {
       useConnectivityStore.getState().reportApiFailure(res.status);
     }
@@ -507,8 +589,14 @@ async function request<T>(
     const details = Array.isArray(body.details)
       ? body.details.filter((detail): detail is string => typeof detail === "string")
       : [];
+    const rawMessage =
+      [serverError, ...details].filter(Boolean).join(": ") || `HTTP ${res.status}`;
+    const message =
+      res.status === 400 && isWrongNetworkResponse(serverError, rawMessage)
+        ? getNetworkMismatchMessage(getSession().network, APP_EXPECTED_NETWORK)
+        : rawMessage;
     throw new ApiError(
-      [serverError, ...details].filter(Boolean).join(": ") || `HTTP ${res.status}`,
+      message,
       res.status,
       details,
       serverError,
@@ -516,6 +604,116 @@ async function request<T>(
     );
   }
   return body.data as T;
+}
+
+export type ServerExportStatus =
+  | { status: "queued" | "running"; progress?: number }
+  | { status: "completed" }
+  | { status: "failed" };
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export async function apiQueueExport(signal?: AbortSignal): Promise<{ jobId: string }> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const raw = await request<unknown>("/exports/me", {
+    method: "POST",
+    body: "{}",
+    credentials: "include",
+    ...(signal ? { signal } : {}),
+  });
+  const jobId = isRecordValue(raw) ? raw.jobId ?? raw.id : undefined;
+  if (!isNonEmptyString(jobId)) {
+    throw invalidResponseError("/exports/me", ["Expected a non-empty export job id."]);
+  }
+  return { jobId };
+}
+
+export async function apiGetExportStatus(
+  jobId: string,
+  signal?: AbortSignal,
+): Promise<ServerExportStatus> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = `/exports/status/${encodeURIComponent(jobId)}`;
+  const raw = await request<unknown>(endpoint, {
+    credentials: "include",
+    ...(signal ? { signal } : {}),
+  });
+  if (!isRecordValue(raw) || typeof raw.status !== "string") {
+    throw invalidResponseError(endpoint, ["Expected an export status."]);
+  }
+
+  const status = raw.status.toLowerCase();
+  if (status === "queued" || status === "pending") {
+    if (raw.progress !== undefined && (typeof raw.progress !== "number" || !Number.isFinite(raw.progress))) {
+      throw invalidResponseError(endpoint, ["Export progress must be a finite number."]);
+    }
+    return {
+      status: "queued",
+      ...(typeof raw.progress === "number" ? { progress: raw.progress } : {}),
+    };
+  }
+  if (status === "running" || status === "processing") {
+    if (raw.progress !== undefined && (typeof raw.progress !== "number" || !Number.isFinite(raw.progress))) {
+      throw invalidResponseError(endpoint, ["Export progress must be a finite number."]);
+    }
+    return {
+      status: "running",
+      ...(typeof raw.progress === "number" ? { progress: raw.progress } : {}),
+    };
+  }
+  if (status === "completed" || status === "complete" || status === "ready") {
+    return { status: "completed" };
+  }
+  if (status === "failed" || status === "error") {
+    return { status: "failed" };
+  }
+  throw invalidResponseError(endpoint, [`Unrecognised export status "${raw.status}".`]);
+}
+
+export async function apiDownloadExport(jobId: string, signal?: AbortSignal): Promise<Blob> {
+  const baseUrl = getRawApiBase();
+  if (!baseUrl) throw new ApiError("API not configured", 0);
+  const endpoint = `/exports/${encodeURIComponent(jobId)}/download`;
+  let response: Response;
+  let attempts: number;
+  try {
+    const result = await fetchWithPolicy(
+      `${baseUrl}${endpoint}`,
+      {
+        credentials: "include",
+        ...(signal ? { signal } : {}),
+      },
+    );
+    response = result.response;
+    attempts = result.attempts;
+  } catch (err) {
+    if (isAbortError(err, signal)) throw err;
+    useConnectivityStore.getState().reportApiFailure(0);
+    if (err instanceof ApiError) throw err;
+    throw new ApiError("Could not reach the Disciplr API.", 0);
+  }
+
+  if (!response.ok) {
+    if (response.status >= 500) {
+      useConnectivityStore.getState().reportApiFailure(response.status);
+    }
+    const rawBody: unknown = await response.json().catch(() => ({}));
+    const body = isRecordValue(rawBody) ? rawBody : {};
+    const serverError = typeof body.error === "string" ? body.error : undefined;
+    const details = Array.isArray(body.details)
+      ? body.details.filter((detail): detail is string => typeof detail === "string")
+      : [];
+    throw new ApiError(
+      [serverError, ...details].filter(Boolean).join(": ") || `HTTP ${response.status}`,
+      response.status,
+      details,
+      serverError,
+      attempts,
+    );
+  }
+  return response.blob();
 }
 
 const toTx = (a: ApiActivity): VaultTransaction => ({
@@ -621,7 +819,7 @@ export const apiListVaults = async (
 /** Raw `/transactions` feed (all vaults); callers filter to the vaults they own. */
 export const apiListTransactions = (): Promise<ApiActivity[]> => {
   if (!isApiEnabled()) throw new ApiError("API not configured", 0);
-  return request<ApiActivity[]>("/transactions");
+  return request<ApiActivity[]>("/transactions", { headers: walletHeaders() });
 };
 
 export async function apiGetVault(id: string): Promise<Vault | undefined> {
@@ -762,7 +960,7 @@ export async function apiListActivity(options: ListActivityOptions = {}): Promis
   const query = options.vaultId ? `?vaultId=${encodeURIComponent(options.vaultId)}` : "";
   const txEndpoint = `/transactions${query}`;
   const [rawActs, rawVaults] = await Promise.all([
-    request<unknown>(txEndpoint),
+    request<unknown>(txEndpoint, { headers: walletHeaders() }),
     request<unknown>("/vaults"),
   ]);
   if (!Array.isArray(rawActs)) {
@@ -885,4 +1083,195 @@ export async function apiStats(creator?: string): Promise<ApiStats> {
     throw invalidResponseError(endpoint, parsed.issues);
   }
   return parsed.value;
+}
+
+function getRetryAfterSeconds(res: Response): number | null {
+  const header = res.headers.get('retry-after');
+  if (!header) return null;
+  const n = Number(header);
+  if (Number.isFinite(n) && n >= 0) return Math.ceil(n);
+  const date = Date.parse(header);
+  if (Number.isFinite(date)) return Math.max(0, Math.ceil((date - Date.now()) / 1000));
+  return null;
+}
+
+export class PrivacyApiError extends ApiError {
+  retryAfterSeconds: number | null;
+  constructor(message: string, status: number, retryAfterSeconds: number | null = null) {
+    super(message, status);
+    this.name = 'PrivacyApiError';
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+async function privacyRequest(path: string, init: RequestInit & { creator?: string } = {}): Promise<Response> {
+  const baseUrl = getRawApiBase();
+  if (!baseUrl) throw new ApiError('API not configured', 0);
+  const { creator, headers, ...rest } = init;
+  const res = await fetch(`${baseUrl}${path}`, {
+    ...rest,
+    headers: {
+      'content-type': 'application/json',
+      ...(creator ? { 'X-Disciplr-Wallet-Address': creator } : {}),
+      ...(headers ?? {}),
+    },
+  });
+  if (res.status === 429) {
+    const retryAfterSeconds = getRetryAfterSeconds(res);
+    throw new PrivacyApiError(`HTTP 429`, 429, retryAfterSeconds);
+  }
+  if (!res.ok) {
+    const rawBody: unknown = await res.json().catch(() => ({}));
+    const body = isRecord(rawBody) ? (rawBody as { error?: unknown }) : {};
+    const serverError = typeof body.error === 'string' ? body.error : undefined;
+    throw new ApiError(serverError || `HTTP ${res.status}`, res.status);
+  }
+  return res;
+}
+
+export async function apiExportMyData(creator: string): Promise<unknown> {
+  if (!isApiEnabled()) throw new ApiError('API not configured', 0);
+  const endpoint = `/api/privacy/export?creator=${encodeURIComponent(creator)}`;
+  const res = await privacyRequest(endpoint, { method: 'GET', creator });
+  const raw = await res.json().catch(() => null);
+  if (isRecord(raw) && 'data' in raw) return (raw as { data: unknown }).data;
+  return raw;
+}
+
+export async function apiDeleteAccount(creator?: string): Promise<void> {
+  if (!isApiEnabled()) throw new ApiError('API not configured', 0);
+  await privacyRequest('/api/privacy/account', { method: 'DELETE', creator });
+}
+
+export interface ApiNotification {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  category: string;
+  isUrgent: boolean;
+  isRead: boolean;
+  timestamp: string;
+  activityId?: string;
+}
+
+export interface ApiNotificationListOptions {
+  cursor?: string;
+  status?: "all" | "read" | "unread";
+  includeArchived?: boolean;
+  limit?: number;
+}
+
+export interface ApiNotificationListResult {
+  items: ApiNotification[];
+  nextCursor: string | null;
+}
+
+export function parseApiNotification(raw: unknown): ParseResult<ApiNotification> {
+  if (!isRecord(raw)) {
+    return { ok: false, issues: ["Notification must be an object."] };
+  }
+  const issues: string[] = [];
+  if (!isNonEmptyString(raw.id)) {
+    issues.push("Notification id must be a non-empty string.");
+  }
+  if (issues.length > 0) return { ok: false, issues };
+
+  const id = (raw.id as string).trim();
+  const type = isNonEmptyString(raw.type) ? raw.type : "system_announcement";
+  const title = isNonEmptyString(raw.title) ? raw.title : "Notification";
+  const message =
+    typeof raw.message === "string"
+      ? raw.message
+      : typeof raw.body === "string"
+        ? raw.body
+        : "";
+  const category = isNonEmptyString(raw.category) ? raw.category : "system";
+  const isUrgent = Boolean(raw.isUrgent ?? raw.urgent ?? false);
+  const isRead = Boolean(raw.isRead ?? raw.read ?? (typeof raw.readAt === "string" && raw.readAt.length > 0));
+  const rawTs = raw.timestamp ?? raw.createdAt ?? raw.updatedAt;
+  const timestamp =
+    typeof rawTs === "string" && !Number.isNaN(Date.parse(rawTs))
+      ? new Date(rawTs).toISOString()
+      : new Date(0).toISOString();
+  const activityId = isNonEmptyString(raw.activityId) ? raw.activityId.trim() : undefined;
+
+  return {
+    ok: true,
+    value: {
+      id,
+      type,
+      title,
+      message,
+      category,
+      isUrgent,
+      isRead,
+      timestamp,
+      ...(activityId ? { activityId } : {}),
+    },
+  };
+}
+
+export function isApiNotification(raw: unknown): raw is ApiNotification {
+  return parseApiNotification(raw).ok;
+}
+
+export async function apiListNotifications(
+  options: ApiNotificationListOptions = {},
+): Promise<ApiNotificationListResult> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const params = new URLSearchParams();
+  if (options.cursor) params.set("cursor", options.cursor);
+  if (options.status) params.set("status", options.status);
+  if (options.includeArchived !== undefined) {
+    params.set("includeArchived", String(options.includeArchived));
+  }
+  if (typeof options.limit === "number" && Number.isFinite(options.limit)) {
+    params.set("limit", String(options.limit));
+  }
+  const qs = params.toString();
+  const endpoint = `/notifications${qs ? `?${qs}` : ""}`;
+  const raw = await request<unknown>(endpoint);
+
+  let rawItems: unknown[];
+  let nextCursor: string | null = null;
+
+  if (Array.isArray(raw)) {
+    rawItems = raw;
+  } else if (isRecord(raw) && Array.isArray(raw.items)) {
+    rawItems = raw.items;
+    nextCursor = isNonEmptyString(raw.nextCursor) ? raw.nextCursor : null;
+  } else if (isRecord(raw) && Array.isArray(raw.notifications)) {
+    rawItems = raw.notifications;
+    nextCursor = isNonEmptyString(raw.nextCursor) ? raw.nextCursor : null;
+  } else {
+    throw invalidResponseError(endpoint, ["Expected a list of notifications."]);
+  }
+
+  const items: ApiNotification[] = [];
+  rawItems.forEach((entry, index) => {
+    const parsed = parseApiNotification(entry);
+    if (!parsed.ok) {
+      logger.warn("Dropping invalid notification from API response", {
+        endpoint,
+        index,
+        issues: parsed.issues,
+      });
+      return;
+    }
+    items.push(parsed.value);
+  });
+
+  return { items, nextCursor };
+}
+
+export async function apiMarkNotificationRead(id: string): Promise<void> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = `/notifications/${encodeURIComponent(id)}/read`;
+  await request<unknown>(endpoint, { method: "PATCH" });
+}
+
+export async function apiMarkAllNotificationsRead(): Promise<void> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  await request<unknown>("/notifications/read-all", { method: "POST" });
 }

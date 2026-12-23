@@ -358,6 +358,16 @@ export default function Layout({ children }: LayoutProps) {
               </Text>
             </NavLink>
 
+            <NavLink
+              to="/settings/privacy"
+              className="header-link"
+              aria-current={location.pathname === "/settings/privacy" ? "page" : undefined}
+            >
+              <Text role="caption" as="span">
+                {t("nav.privacy")}
+              </Text>
+            </NavLink>
+
             <Link
               to="/vaults/create"
               className="header-link header-cta"

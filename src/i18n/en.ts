@@ -100,6 +100,11 @@ export const en = {
   'dashboard.yourVaults.unverifiedCount':
     '{count} vault could not be verified and is not shown.|{count} vaults could not be verified and are not shown.',
   'dashboard.recentActivity.title': 'Recent Activity',
+  'dashboard.activity.created': 'Vault created',
+  'dashboard.activity.validated': 'Milestone validated',
+  'dashboard.activity.released': 'Funds released',
+  'dashboard.activity.redirected': 'Funds redirected',
+  'dashboard.activity.other': 'Vault activity',
   'dashboard.successRate.title': 'Success Rate',
   'dashboard.successRate.lastSixMonths': 'Last 6 months',
 
@@ -133,6 +138,215 @@ export const en = {
   'vaults.empty.message': 'No vaults found matching your filters.',
   'vaults.empty.cta': 'Create a new vault',
   'vaults.paginationAria': 'Vaults pagination',
+
+  // Create Vault — sections
+  'createVault.sections.amountLabel': 'Amount (USDC)',
+  'createVault.sections.amountExceedsBalance':
+    'Amount exceeds your available USDC balance ({balance}).',
+  'createVault.sections.deadlineLabel': 'Deadline (ISO date)',
+  'createVault.sections.successAddressLabel':
+    'Success destination (Stellar address)',
+  'createVault.sections.failureAddressLabel':
+    'Failure destination (Stellar address)',
+  'createVault.sections.verifierAddressLabel': 'Verifier address',
+  'createVault.sections.milestonesHeading': 'Milestones',
+  'createVault.sections.milestonesDescription':
+    'Add each delivery checkpoint with clear validation criteria.',
+  'createVault.sections.milestoneLegend': 'Milestone {index}',
+  'createVault.sections.milestoneTitleLabel': 'Milestone {index} title',
+  'createVault.sections.milestoneTitlePlaceholder': 'Design approved',
+  'createVault.sections.milestoneCriteriaLabel': 'Milestone {index} criteria',
+  'createVault.sections.milestoneCriteriaPlaceholder':
+    'Signed approval from the verifier',
+  'createVault.sections.moveUp': 'Move up',
+  'createVault.sections.moveDown': 'Move down',
+  'createVault.sections.remove': 'Remove',
+  'createVault.sections.removeMilestoneAria': 'Remove milestone {index}',
+  'createVault.sections.addMilestone': 'Add milestone',
+
+  // Create Vault — review
+  'createVault.review.incompleteTitle': 'Incomplete Vault Details',
+  'createVault.review.incompleteBody':
+    'Missing required vault details. Please go back and complete the form.',
+  'createVault.review.title': 'Review Vault Details',
+  'createVault.review.description':
+    'Confirm the vault details before creating it. This action is irreversible once submitted.',
+  'createVault.review.vaultName': 'Vault name',
+  'createVault.review.amount': 'Amount (USDC)',
+  'createVault.review.deadline': 'Deadline',
+  'createVault.review.successDestination':
+    'Success destination (If you succeed, funds go to …)',
+  'createVault.review.failureDestination':
+    'Failure destination (If you fail, funds go to …)',
+  'createVault.review.verifierAddress': 'Verifier address',
+  'createVault.review.milestones': 'Milestones',
+  'createVault.review.serverRejected':
+    'Vault creation was rejected. Review the server messages and edit the details before trying again.',
+  'createVault.review.matchingVaultsAria': 'Matching vaults',
+  'createVault.review.offlineNotice':
+    'You are currently offline. Actions are disabled until reconnected.',
+  'createVault.review.unavailableNotice':
+    'The Disciplr service is currently unavailable. Actions are disabled.',
+  'createVault.review.backToEdit': 'Back to edit',
+  'createVault.review.checking': 'Checking...',
+  'createVault.review.submitting': 'Submitting...',
+  'createVault.review.tryAgain': 'Try again',
+  'createVault.review.statusUnknown': 'Status unknown',
+  'createVault.review.confirmVault': 'Confirm Vault',
+  'createVault.review.checkAgain': 'Check again',
+  'createVault.review.field.verifier': 'Verifier',
+  'createVault.review.field.amount': 'Amount',
+  'createVault.review.field.deadline': 'Deadline',
+  'createVault.review.field.successDestination': 'Success destination',
+  'createVault.review.field.failureDestination': 'Failure destination',
+  'createVault.review.field.milestone': 'Milestone',
+
+  // Create Vault — evidence upload
+  'createVault.evidence.defaultLabel': 'Evidence URL',
+  'createVault.evidence.invalidUrl':
+    'Enter a safe evidence URL starting with http:// or https://.',
+  'createVault.evidence.hint':
+    'Attach a public http or https link to milestone evidence.',
+  'createVault.evidence.linkAccepted': 'Evidence link accepted: {url}',
+  'createVault.evidence.dropZoneAria':
+    'Drop evidence file here or click to browse',
+  'createVault.evidence.dropToAttach': 'Drop file to attach',
+  'createVault.evidence.fileAttached': 'File attached: {name}',
+  'createVault.evidence.dragAndDropPrefix': 'Drag and drop a file here, or',
+  'createVault.evidence.browse': 'browse',
+  'createVault.evidence.acceptedTypes': 'Accepted types: {types}',
+  'createVault.evidence.maxSize': 'Max size: {size} MB',
+  'createVault.evidence.removeFile': 'Remove file',
+  'createVault.evidence.attachEvidence': 'Attach Evidence',
+  'createVault.evidence.error.invalidType':
+    'File type not accepted. Allowed types: {types}.',
+  'createVault.evidence.error.tooLarge':
+    'File is too large ({fileMb} MB). Maximum allowed size is {limitMb} MB.',
+  'createVault.evidence.error.signatureMismatch':
+    "File content doesn't match its type",
+  'createVault.evidence.error.multipleFiles':
+    'Only one file can be attached at a time.',
+
+  // Create Vault — validation codes
+  'createVault.validation.name.required': 'Enter a vault name.',
+  'createVault.validation.name.controlCharacters':
+    'Vault name cannot contain control characters.',
+  'createVault.validation.name.length':
+    'Vault name must be between {min} and {max} characters.',
+  'createVault.validation.amount.invalid':
+    'Enter a positive USDC amount with up to 7 decimal places.',
+  'createVault.validation.deadline.inPast': 'Choose a future deadline.',
+  'createVault.validation.address.invalid':
+    'Enter a valid Stellar public key starting with G or C.',
+  'createVault.validation.address.contractNotSupported':
+    "Enter a Stellar account address (starts with G). Contract addresses aren't supported yet.",
+  'createVault.validation.failureAddress.sameAsSuccess':
+    'Failure destination must be different from success destination.',
+  'createVault.validation.verifier.required': 'Enter a verifier address.',
+  'createVault.validation.verifier.isCreator': 'Verifier cannot be you.',
+  'createVault.validation.verifier.sameAsSuccess':
+    'Verifier must be different from the success destination.',
+  'createVault.validation.verifier.sameAsFailure':
+    'Verifier must be different from the failure destination.',
+  'createVault.validation.milestones.required': 'Add at least one milestone.',
+  'createVault.validation.milestone.title.required': 'Enter a milestone title.',
+  'createVault.validation.milestone.title.unique':
+    'Milestone titles must be unique.',
+  'createVault.validation.milestone.title.tooLong':
+    'Milestone title must be {max} characters or fewer.',
+  'createVault.validation.milestone.criteria.required':
+    'Enter milestone criteria.',
+  'createVault.validation.milestone.criteria.tooLong':
+    'Milestone criteria must be {max} characters or fewer.',
+
+  // Help Center & Help Article
+  'help.eyebrow': 'Help Center',
+  'help.title': 'Get unstuck with fast answers',
+  'help.subtitle':
+    'Explore guides and technical documentation for vault setup, wallet troubleshooting, verification workflows, and smart contract mechanics.',
+  'help.search.placeholder': 'Search help articles',
+  'help.search.ariaLabel': 'Search help articles',
+  'help.search.submit': 'Search',
+  'help.categories.heading': 'Browse by Category',
+  'help.categories.openSearch': 'Open search results',
+  'help.category.vaults': 'Vaults',
+  'help.category.vaults.description':
+    'Create, manage, and monitor vault activity.',
+  'help.category.wallets': 'Wallets',
+  'help.category.wallets.description':
+    'Understand network mismatches and wallet setup.',
+  'help.category.verifier': 'Verifier',
+  'help.category.verifier.description':
+    'Review pending validations and approvals.',
+  'help.featured.heading': 'Featured Articles',
+  'help.openArticle': 'Open article',
+  'help.openArticleArrow': 'Open article →',
+  'help.search.resultsCount':
+    '{count} result for “{query}”|{count} results for “{query}”',
+  'help.search.backHome': 'Back to Help Center home',
+  'help.search.emptyTitle': 'No articles found matching “{query}”',
+  'help.search.emptyBody':
+    "We couldn't find any articles with all your search terms. Try checking your spelling or explore one of these popular categories:",
+  'help.support.heading': 'Still need help?',
+  'help.support.liveChat.title': 'Live Chat',
+  'help.support.liveChat.detail':
+    'Live chat support is currently unavailable. Please reach out via email or Discord.',
+  'help.support.liveChat.status': 'Unavailable',
+  'help.support.email.title': 'Email',
+  'help.support.community.title': 'Community Forum',
+  'help.support.community.detail':
+    'Join the Disciplr Discord and discuss setup or troubleshooting.',
+  'help.article.breadcrumbAria': 'Breadcrumb',
+  'help.article.updated': 'Updated {date}',
+  'help.article.tocHeading': 'On this page',
+  'help.article.englishOnly': 'This article is available in English only.',
+  'help.article.dismissNote': 'Dismiss notice',
+  'help.article.helpfulQuestion': 'Was this article helpful?',
+  'help.article.helpfulYes': 'Yes',
+  'help.article.helpfulNo': 'No',
+  'help.article.feedbackThanks': 'Thank you for your feedback!',
+  'help.article.relatedHeading': 'Related Articles',
+  'help.article.backToHelp': '← Back to Help Center',
+
+  // Not Found page
+  'notFound.title': 'Page Not Found',
+  'notFound.body':
+    "The page you're looking for doesn't exist or has been moved. Let's get you back on track.",
+  'notFound.didYouMean': 'Did you mean',
+  'notFound.suggestedPagesAria': 'Suggested pages',
+  'notFound.goHome': 'Go to Home',
+  'notFound.goBack': 'Go Back',
+  'notFound.popularPages': 'Popular Pages',
+  'notFound.route.verifierQueue': 'Pending Validations',
+  'notFound.route.verifierHistory': 'Validation History',
+  'notFound.route.helpSearch': 'Help Search',
+  'notFound.route.notifications': 'Notifications',
+  'notFound.route.notificationSettings': 'Notification Settings',
+
+  // Privacy
+  'nav.privacy': 'Privacy',
+  'privacy.title': 'Privacy & data',
+  'privacy.subtitle': 'Download your data or delete your Disciplr account.',
+  'privacy.download.title': 'Download my data',
+  'privacy.download.body': 'Get a copy of your Disciplr vault data as a JSON file.',
+  'privacy.download.action': 'Download my data',
+  'privacy.download.loading': 'Preparing export...',
+  'privacy.download.success': 'Your data export was downloaded.',
+  'privacy.download.error': 'Could not download your data. Please try again.',
+  'privacy.delete.title': 'Delete my account',
+  'privacy.delete.body': 'This permanently deletes your account data from Disciplr. Local wallet data on this device will also be cleared.',
+  'privacy.delete.confirmLabel': 'Type {address} to confirm',
+  'privacy.delete.confirmPlaceholder': 'Truncated wallet address',
+  'privacy.delete.action': 'Delete my account',
+  'privacy.delete.loading': 'Deleting account...',
+  'privacy.delete.success': 'Your account was deleted and local data was cleared.',
+  'privacy.delete.error': 'Could not delete your account. Please try again.',
+  'privacy.clearLocal.title': 'Clear local data only',
+  'privacy.clearLocal.body': 'Remove wallet-scoped drafts, notifications, notes, templates, and recents from this browser only.',
+  'privacy.clearLocal.action': 'Clear local data',
+  'privacy.clearLocal.success': 'Local wallet data cleared.',
+  'privacy.rateLimited': 'Too many requests. Try again in {seconds}s.',
+  'privacy.noWallet': 'Connect a wallet to manage your privacy data.',
 
   // Docs page
   // `<name>…</name>` marks inline markup and `{name}` marks verbatim code or URLs;
