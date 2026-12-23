@@ -66,6 +66,7 @@ describe("Vaults Explorer Page", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
     clearCache();
     vi.spyOn(vaultService, "listVaults").mockResolvedValue(mockVaults);
     mockUseWallet.mockReturnValue({
@@ -143,6 +144,70 @@ describe("Vaults Explorer Page", () => {
     fireEvent.click(nextBtn);
 
     expect(screen.getByTestId("location-display")).toHaveTextContent("page=2");
+  });
+
+  it("selecting 24 per page renders 24 cards and persists the preference", async () => {
+    const user = userEvent.setup();
+    renderVaults("/vaults");
+
+    await waitFor(() => {
+      expect(screen.queryByText(/loading vaults/i)).not.toBeInTheDocument();
+    });
+
+    const pageSizeSelect = screen.getByLabelText(/page size/i);
+    await user.selectOptions(pageSizeSelect, "24");
+
+    const cards = screen
+      .getAllByRole("link")
+      .filter((l) => l.getAttribute("href")?.startsWith("/vaults/vault-"));
+    expect(cards).toHaveLength(24);
+    expect(window.localStorage.getItem("vaults-page-size")).toBe("24");
+    expect(pageSizeSelect).toHaveValue("24");
+    expect(screen.getByText(/showing 1-24 of 50/i)).toBeInTheDocument();
+  });
+
+  it("falls back to 12 per page when a stored value is invalid", async () => {
+    window.localStorage.setItem("vaults-page-size", "13");
+    renderVaults("/vaults");
+
+    await waitFor(() => {
+      expect(screen.queryByText(/loading vaults/i)).not.toBeInTheDocument();
+    });
+
+    const cards = screen
+      .getAllByRole("link")
+      .filter((l) => l.getAttribute("href")?.startsWith("/vaults/vault-"));
+    expect(cards).toHaveLength(12);
+    expect(screen.getByLabelText(/page size/i)).toHaveValue("12");
+  });
+
+  it("resets the URL page to 1 when the page size changes", async () => {
+    const user = userEvent.setup();
+    renderVaults("/vaults?page=3");
+
+    await waitFor(() => {
+      expect(screen.queryByText(/loading vaults/i)).not.toBeInTheDocument();
+    });
+
+    expect(screen.getByTestId("location-display")).toHaveTextContent("page=3");
+
+    await user.selectOptions(screen.getByLabelText(/page size/i), "24");
+
+    const location = screen.getByTestId("location-display");
+    expect(location).not.toHaveTextContent("page=3");
+    expect(location).not.toHaveTextContent("page=");
+    expect(screen.getByText(/showing 1-24 of 50/i)).toBeInTheDocument();
+  });
+
+  it("shows the visible range next to the page size select", async () => {
+    vi.spyOn(vaultService, "listVaults").mockResolvedValue(generateVaults(40));
+    renderVaults("/vaults?page=2");
+
+    await waitFor(() => {
+      expect(screen.queryByText(/loading vaults/i)).not.toBeInTheDocument();
+    });
+
+    expect(screen.getByText("Showing 13-24 of 40")).toBeInTheDocument();
   });
 
   it("resets to page 1 when filter or search changes", async () => {

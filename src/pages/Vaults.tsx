@@ -16,11 +16,15 @@ import {
   VALID_SCOPES,
   VALID_STATUSES,
   VALID_SORTS,
-  PAGE_SIZE,
   type VaultScope,
   type VaultSort,
   type VaultStatusFilter,
 } from "../utils/vaultsQuery";
+import {
+  VAULTS_PAGE_SIZE_OPTIONS,
+  persistVaultsPageSize,
+  readVaultsPageSize,
+} from "../utils/pageSizePref";
 import type { Vault } from "../types/vault";
 import { useCachedQuery } from "../hooks/useCachedQuery";
 import { useT, type MessageKey } from "../i18n";
@@ -57,6 +61,7 @@ export default function Vaults() {
   const queryState = useMemo(() => parseVaultsQuery(searchParams), [searchParams]);
   const { scope, status, q, sort, page } = queryState;
 
+  const [pageSize, setPageSize] = useState(() => readVaultsPageSize());
   // Vault list via the shared cached-query hook (#1807): subscribes to the
   // "vaults" cache key so invalidateVaultCaches and focus/recovery
   // revalidation refresh this view without a manual reload.
@@ -86,6 +91,12 @@ export default function Vaults() {
     },
     [queryState, setSearchParams],
   );
+
+  const handlePageSizeChange = (size: number) => {
+    const nextSize = persistVaultsPageSize(size);
+    setPageSize(nextSize);
+    updateQueryParams({ page: 1 });
+  };
 
   const handleSearchChange = (value: string) => {
     setSearchInput(value);
@@ -131,8 +142,8 @@ export default function Vaults() {
 
   // Paginate with clamping
   const paginationResult = useMemo(() => {
-    return paginate(sortedVaults, page, PAGE_SIZE);
-  }, [sortedVaults, page]);
+    return paginate(sortedVaults, page, pageSize);
+  }, [sortedVaults, page, pageSize]);
 
   // Clamp page in URL if requested page exceeds valid page count after filtering
   useEffect(() => {
@@ -259,6 +270,46 @@ export default function Vaults() {
             ))}
           </select>
         </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <label htmlFor="vault-page-size-select" style={{ fontSize: 14, color: "var(--muted)" }}>
+            Page size:
+          </label>
+          <select
+            id="vault-page-size-select"
+            value={pageSize}
+            onChange={(e) => handlePageSizeChange(Number(e.target.value))}
+            style={{
+              padding: "8px 12px",
+              borderRadius: "var(--radius)",
+              border: "1px solid var(--border)",
+              background: "var(--surface)",
+              color: "var(--text)",
+              font: "inherit",
+              fontSize: 14,
+            }}
+          >
+            {VAULTS_PAGE_SIZE_OPTIONS.map((size) => (
+              <option key={size} value={size}>
+                {size} per page
+              </option>
+            ))}
+          </select>
+          {!loading && !error && paginationResult.totalItems > 0 && (
+            <span
+              aria-live="polite"
+              style={{ fontSize: 14, color: "var(--muted)" }}
+            >
+              Showing{" "}
+              {(paginationResult.currentPage - 1) * paginationResult.pageSize + 1}
+              {"-"}
+              {Math.min(
+                paginationResult.currentPage * paginationResult.pageSize,
+                paginationResult.totalItems,
+              )}{" "}
+              of {paginationResult.totalItems}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Status Filter Tabs */}
@@ -327,7 +378,7 @@ export default function Vaults() {
                 padding: "6px 16px",
                 borderRadius: "var(--radius)",
                 background: "var(--accent)",
-                color: "#fff",
+                color: "var(--accent-fg)",
                 border: "none",
                 cursor: "pointer",
                 font: "inherit",
