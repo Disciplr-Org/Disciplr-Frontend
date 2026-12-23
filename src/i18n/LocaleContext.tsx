@@ -4,10 +4,16 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { setFormatLocale } from '../utils/format';
+import {
+  createCrossTabChannel,
+  type CrossTabChannel,
+  type CrossTabMessage,
+} from '../utils/crossTab';
 import { CATALOGS, translate } from './translate';
 import {
   SUPPORTED_LOCALES,
@@ -94,6 +100,32 @@ export function LocaleProvider({
     }
     return safeGetStoredLocale() ?? 'en';
   });
+  const channelRef = useRef<CrossTabChannel<CrossTabMessage> | null>(null);
+
+  // Apply locale changes made in other tabs. The remote update never calls
+  // setLocale, so it cannot publish again.
+  useEffect(() => {
+    const channel = createCrossTabChannel<CrossTabMessage>('locale');
+    channelRef.current = channel;
+    const unsubscribe = channel.subscribe((message) => {
+      if (message.type !== 'locale:changed') return;
+      if (!isSupportedLocale(message.locale)) return;
+      const next = message.locale;
+      memoryLocale = next;
+      if (typeof document !== 'undefined') {
+        document.documentElement.lang = next;
+      }
+      setFormatLocale(next);
+      setLocaleState(next);
+    });
+    return () => {
+      unsubscribe();
+      channel.close();
+      if (channelRef.current === channel) {
+        channelRef.current = null;
+      }
+    };
+  }, []);
 
   // Sync <html lang="..."> and format.ts locale whenever locale changes.
   useEffect(() => {
@@ -111,6 +143,7 @@ export function LocaleProvider({
     }
     setFormatLocale(next);
     setLocaleState(next);
+    channelRef.current?.publish({ type: 'locale:changed', locale: next });
   }, []);
 
   const t = useCallback<TranslateFn>(

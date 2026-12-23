@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import {
   LocaleProvider,
@@ -171,6 +171,39 @@ describe('i18n — LocaleProvider, useT, and LanguageSelector', () => {
     expect(screen.getByTestId('many')).toHaveTextContent(
       '4 vaults could not be verified and are not shown.',
     );
+  });
+
+  test('a locale change in one provider updates another provider and html lang', async () => {
+    render(
+      <>
+        <LocaleProvider initialLocale="en">
+          <LanguageSelector />
+        </LocaleProvider>
+        <LocaleProvider initialLocale="en">
+          <LanguageSelector />
+        </LocaleProvider>
+      </>,
+    );
+
+    const selectors = screen.getAllByRole('combobox');
+    expect(selectors).toHaveLength(2);
+    expect(selectors[1]).toHaveValue('en');
+
+    fireEvent.change(selectors[0], { target: { value: 'es' } });
+    const raw = localStorage.getItem('disciplr:cross-tab:locale');
+    if (raw) {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'disciplr:cross-tab:locale',
+          newValue: raw,
+        }),
+      );
+    }
+
+    await waitFor(() => {
+      expect(selectors[1]).toHaveValue('es');
+    });
+    expect(document.documentElement.lang).toBe('es');
   });
 
   test('handles localStorage errors gracefully without throwing', () => {

@@ -9,6 +9,7 @@ import {
   WALLET_WATCH_INTERVAL,
 } from '../WalletContext';
 import * as walletTelemetry from '../../utils/walletTelemetry';
+import { createCrossTabChannel, type CrossTabMessage } from '../../utils/crossTab';
 
 type WatchParams = {
   address: string;
@@ -205,6 +206,44 @@ describe('WalletProvider', () => {
 
     expect(screen.getByTestId('status').textContent).toBe('disconnected');
     expect(screen.getByTestId('address').textContent).toBe('none');
+  });
+
+  it('disconnects when another tab publishes wallet:disconnected without re-broadcasting', async () => {
+    renderProvider();
+    await flush();
+    expect(screen.getByTestId('status').textContent).toBe('connected');
+
+    const observer = createCrossTabChannel<CrossTabMessage>('wallet');
+    const received: CrossTabMessage[] = [];
+    observer.subscribe((message) => received.push(message));
+    const otherTab = createCrossTabChannel<CrossTabMessage>('wallet');
+
+    await act(async () => {
+      otherTab.publish({ type: 'wallet:disconnected' });
+      const raw = localStorage.getItem('disciplr:cross-tab:wallet');
+      if (raw) {
+        window.dispatchEvent(
+          new StorageEvent('storage', {
+            key: 'disciplr:cross-tab:wallet',
+            newValue: raw,
+          }),
+        );
+      }
+    });
+    await flush();
+
+    expect(screen.getByTestId('status').textContent).toBe('disconnected');
+    expect(screen.getByTestId('address').textContent).toBe('none');
+    expect(localStorage.getItem(WALLET_DISCONNECTED_KEY)).toBe('true');
+
+    // The remote disconnect must not publish a second wallet:disconnected.
+    const rawAfter = localStorage.getItem('disciplr:cross-tab:wallet');
+    if (rawAfter) {
+      expect(JSON.parse(rawAfter).nonce).toBe(1);
+    }
+    expect(received.filter((m) => m.type === 'wallet:disconnected')).toHaveLength(1);
+    otherTab.close();
+    observer.close();
   });
 
   it('does not start watching a persisted demo session', async () => {

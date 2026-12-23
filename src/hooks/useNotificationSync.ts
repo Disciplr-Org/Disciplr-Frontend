@@ -5,6 +5,7 @@ import { useNotification, useNotificationPreferences } from "../Zustand/Store";
 import { listAllActivity, listVaults } from "../services/vaultService";
 import { buildNotifications } from "../utils/buildNotifications";
 import { loadNotificationState, saveNotificationState } from "../utils/notificationPersistence";
+import { createCrossTabChannel, type CrossTabChannel, type CrossTabMessage } from "../utils/crossTab";
 
 export function useNotificationSync(): void {
   const wallet = useOptionalWallet();
@@ -16,10 +17,49 @@ export function useNotificationSync(): void {
   const readyOwnerRef = useRef<string | null>(null);
   const dismissedRef = useRef<Set<string>>(new Set());
   const previousIdsRef = useRef<Set<string>>(new Set());
+  const channelRef = useRef<CrossTabChannel<CrossTabMessage> | null>(null);
+  const addressRef = useRef<string | null>(address);
+  const isDemoRef = useRef(isDemo);
+  const remoteApplyingRef = useRef(false);
+  addressRef.current = address;
+  isDemoRef.current = isDemo;
+
+  // Subscribe to notification state changes from other tabs. State is only
+  // applied when both tabs share the same wallet address.
+  useEffect(() => {
+    const channel = createCrossTabChannel<CrossTabMessage>('notifications');
+    channelRef.current = channel;
+    const unsubscribe = channel.subscribe((message) => {
+      if (message.type !== 'notifications:state') return;
+      const currentAddress = addressRef.current;
+      if (!currentAddress || isDemoRef.current) return;
+      if (message.address !== currentAddress) return;
+      if (readyOwnerRef.current !== currentAddress) return;
+
+      const persisted = loadNotificationState(currentAddress);
+      const dismissed = new Set(persisted.dismissed);
+      const read = new Set(persisted.read);
+      const current = useNotification.getState().notification;
+      const next = current
+        .filter((item) => !dismissed.has(item.id))
+        .map((item) => (read.has(item.id) ? { ...item, isRead: true } : item));
+      dismissedRef.current = dismissed;
+      remoteApplyingRef.current = true;
+      setNotification(next);
+    });
+    return () => {
+      unsubscribe();
+      channel.close();
+      if (channelRef.current === channel) {
+        channelRef.current = null;
+      }
+    };
+  }, [setNotification]);
 
   useEffect(() => {
     let active = true;
     readyOwnerRef.current = null;
+    remoteApplyingRef.current = false;
     setNotification([]);
 
     if (isDemo) {
@@ -64,5 +104,10 @@ export function useNotificationSync(): void {
       read: notifications.filter((item) => item.isRead).map((item) => item.id),
       dismissed: [...dismissedRef.current],
     });
+    if (remoteApplyingRef.current) {
+      remoteApplyingRef.current = false;
+    } else {
+      channelRef.current?.publish({ type: 'notifications:state', address });
+    }
   }, [address, isDemo, notifications]);
 }

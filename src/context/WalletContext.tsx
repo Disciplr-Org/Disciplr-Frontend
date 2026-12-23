@@ -19,6 +19,7 @@ import {
 import { setDemoMode } from '../services/vaultService';
 import { resetDemoStore } from '../services/demoStore';
 import { withTimeout, ConnectTimeoutError } from '../utils/withTimeout';
+import { createCrossTabChannel, type CrossTabChannel, type CrossTabMessage } from '../utils/crossTab';
 
 export type WalletNetwork = 'TESTNET' | 'PUBLIC';
 export type BalanceStatus = 'idle' | 'loading' | 'success' | 'no_trustline' | 'error';
@@ -226,6 +227,9 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     const demoModeRef = useRef(state.isDemo);
     const lastKnownAddressRef = useRef<string | null>(demoModeRef.current ? DEMO_ADDRESS : null);
     const lastKnownNetworkRef = useRef<WalletNetwork | null>(demoModeRef.current ? DEMO_NETWORK : null);
+    const crossTabChannelRef = useRef<CrossTabChannel<CrossTabMessage> | null>(null);
+    const statusRef = useRef(state.status);
+    statusRef.current = state.status;
 
     // Keep vaultService demo routing synced with state.isDemo
     useEffect(() => {
@@ -563,7 +567,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         });
     }, []);
 
-    const disconnect = useCallback(() => {
+    const performDisconnect = useCallback((broadcast: boolean) => {
         demoModeRef.current = false;
         setDemoMode(false);
         resetDemoStore();
@@ -581,7 +585,33 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         lastKnownAddressRef.current = null;
         lastKnownNetworkRef.current = null;
         dispatch({ type: 'DISCONNECT' });
+        if (broadcast) {
+            crossTabChannelRef.current?.publish({ type: 'wallet:disconnected' });
+        }
     }, []);
+
+    const disconnect = useCallback(() => {
+        performDisconnect(true);
+    }, [performDisconnect]);
+
+    // Keep wallet state in sync across tabs. A remote disconnect is applied
+    // locally without re-broadcasting, so tabs can never ping-pong.
+    useEffect(() => {
+        const channel = createCrossTabChannel<CrossTabMessage>('wallet');
+        crossTabChannelRef.current = channel;
+        const unsubscribe = channel.subscribe((message) => {
+            if (message.type !== 'wallet:disconnected') return;
+            if (statusRef.current === 'disconnected') return;
+            performDisconnect(false);
+        });
+        return () => {
+            unsubscribe();
+            channel.close();
+            if (crossTabChannelRef.current === channel) {
+                crossTabChannelRef.current = null;
+            }
+        };
+    }, [performDisconnect]);
 
     // Demo mode: lets visitors without Freighter explore the app on testnet with a built-in account.
     const connectDemo = useCallback(() => {
