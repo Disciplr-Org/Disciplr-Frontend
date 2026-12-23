@@ -1,9 +1,10 @@
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 import fs from "fs";
 import { ConfigError, parseIntEnv, validateProxyTarget } from "./scripts/viteEnv";
+import { buildPreviewHeaders, readVercelConfig } from "./scripts/csp";
 
 /**
  * Vite configuration for the application.
@@ -52,6 +53,28 @@ export function resolveVendorChunk(id: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Mirrors the catch-all security headers from `vercel.json` on the Vite
+ * preview server so e2e runs under the same enforced CSP as production.
+ * `vercel.json` stays the single source of truth; configured runtime origins
+ * (`VITE_API`, `VITE_ERROR_ENDPOINT`) are added without duplicating the policy.
+ */
+function securityHeadersPlugin(env: Record<string, string>): Plugin {
+  const vercelConfig = readVercelConfig(path.resolve(ROOT_DIR, "vercel.json"));
+  return {
+    name: "disciplr-security-headers",
+    configurePreviewServer(server) {
+      const headers = buildPreviewHeaders(vercelConfig, { env });
+      server.middlewares.use((_req, res, next) => {
+        for (const [key, value] of Object.entries(headers)) {
+          res.setHeader(key, value);
+        }
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   // Load .env files deterministically for the active mode. `loadEnv` only
   // returns variables that are explicitly prefixed with `VITE_` or are otherwise
@@ -69,7 +92,7 @@ export default defineConfig(({ mode }) => {
     define: {
       __DISCIPLR_APP_VERSION__: JSON.stringify(packageVersion),
     },
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), securityHeadersPlugin(env)],
     resolve: {
       alias: { "@": SRC_DIR },
     },
