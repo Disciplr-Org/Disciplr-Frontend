@@ -1,12 +1,7 @@
 import { createContext, useContext, useEffect, useReducer, useRef, ReactNode, useCallback } from 'react';
-import {
-    isAllowed,
-    setAllowed,
-    requestAccess,
-    getAddress,
-    getNetworkDetails,
-    WatchWalletChanges,
-} from '@stellar/freighter-api';
+import { defaultFreighterAdapter, type FreighterAdapter } from './freighterAdapter';
+import { useBalancePolling } from './useBalancePolling';
+import { useWalletWatcher } from './useWalletWatcher';
 import { fetchUsdcBalance } from '../utils/horizon';
 import { clearDraft as clearCreateVaultDraft } from '../utils/createVaultDraft';
 import { signIn as authSignIn, signOut as authSignOut, clearTokens as clearAuthTokens } from '../services/authSession';
@@ -213,7 +208,7 @@ const normalizeNetwork = (networkName: string): WalletNetwork => {
     return networkName === 'PUBLIC' ? 'PUBLIC' : 'TESTNET';
 };
 
-export function WalletProvider({ children }: { children: ReactNode }) {
+export function WalletProvider({ children, adapter = defaultFreighterAdapter }: { children: ReactNode; adapter?: FreighterAdapter }) {
     const [state, dispatch] = useReducer(walletReducer, undefined, getInitialState);
     const operationSeqRef = useRef(0);
     const connectInFlightRef = useRef<Promise<boolean> | null>(null);
@@ -248,7 +243,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
             try {
                 let activeNetwork = knownNetwork;
                 if (!activeNetwork) {
-                    const netDetails = await getNetworkDetails();
+                    const netDetails = await adapter.getNetworkDetails();
                     if (controller.signal.aborted || seq !== operationSeqRef.current) return;
                     if (netDetails.error || !netDetails.network) {
                         throw new Error('Unable to determine wallet network.');
@@ -295,21 +290,21 @@ export function WalletProvider({ children }: { children: ReactNode }) {
             }
             dispatch({ type: 'RESTORE_START' });
 
-            const allowed = await isAllowed();
+            const allowed = await adapter.isAllowed();
             if (seq !== operationSeqRef.current || demoModeRef.current) return;
             if (allowed.error || !allowed.isAllowed) {
                 dispatch({ type: 'RESTORE_ABORT' });
                 return;
             }
 
-            const { address: pubKey, error: addrError } = await getAddress();
+            const { address: pubKey, error: addrError } = await adapter.getAddress();
             if (seq !== operationSeqRef.current || demoModeRef.current) return;
             if (!pubKey || addrError) {
                 dispatch({ type: 'RESTORE_ABORT' });
                 return;
             }
 
-            const netDetails = await getNetworkDetails();
+            const netDetails = await adapter.getNetworkDetails();
             if (seq !== operationSeqRef.current || demoModeRef.current) return;
             if (netDetails.error || !netDetails.network) {
                 dispatch({ type: 'RESTORE_ABORT' });
@@ -350,69 +345,53 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     }, [checkConnection]);
 
     // Watch Freighter for account/network changes instead of polling getAddress.
-    useEffect(() => {
-        if (!state.address || demoModeRef.current) return;
+    const handleWalletChange = useCallback((address: string, network: string) => {
+        if (!isMountedRef.current || demoModeRef.current || !lastKnownAddressRef.current) return;
 
-        const watcher = new WatchWalletChanges(WALLET_WATCH_INTERVAL);
-        watcher.watch(({ address, network, error }) => {
-            if (!isMountedRef.current || demoModeRef.current || !lastKnownAddressRef.current) return;
-            if (error || !address) return;
+        const activeNetwork = normalizeNetwork(network);
+        const addressChanged = address !== lastKnownAddressRef.current;
+        const networkChanged = activeNetwork !== lastKnownNetworkRef.current;
+        if (!addressChanged && !networkChanged) return;
 
-            const activeNetwork = normalizeNetwork(network);
-            const addressChanged = address !== lastKnownAddressRef.current;
-            const networkChanged = activeNetwork !== lastKnownNetworkRef.current;
+        if (addressChanged) {
+            lastKnownAddressRef.current = address;
+            dispatch({ type: 'UPDATE_ADDRESS', payload: { address } });
+        }
+        if (networkChanged) {
+            lastKnownNetworkRef.current = activeNetwork;
+            dispatch({ type: 'UPDATE_NETWORK', payload: { network: activeNetwork } });
+        }
 
-            if (!addressChanged && !networkChanged) return;
-
-            if (addressChanged) {
+        void fetchNetworkAndBalance(address, undefined, activeNetwork);
+    }, [fetchNetworkAndBalance]);
                 // Best-effort logout + wipe tokens for the previous session before switching.
                 void authSignOut();
-                lastKnownAddressRef.current = address;
-                dispatch({ type: 'UPDATE_ADDRESS', payload: { address } });
                 // Re-bind session for the new address (demo mode never calls /auth/*).
                 if (!demoModeRef.current) {
                     void authSignIn(address).catch(() => {
                         // sign-in failure leaves session anonymous; API calls will surface 401.
                     });
                 }
-            }
-            if (networkChanged) {
-                lastKnownNetworkRef.current = activeNetwork;
-                dispatch({ type: 'UPDATE_NETWORK', payload: { network: activeNetwork } });
-            }
 
-            void fetchNetworkAndBalance(address, undefined, activeNetwork);
-        });
-
-        return () => {
-            watcher.stop();
-        };
-    }, [state.address, fetchNetworkAndBalance]);
+    useWalletWatcher({
+        enabled: !!state.address && !state.isDemo,
+        intervalMs: WALLET_WATCH_INTERVAL,
+        initialAddress: state.address,
+        initialNetwork: state.network,
+        onAccountChange: handleWalletChange,
+    });
 
     // Standard balance refresh, paused while the tab is hidden.
-    useEffect(() => {
+    const refreshBalance = useCallback(() => {
         if (!state.address || demoModeRef.current) return;
-        const address = state.address;
-
-        const refresh = () => {
-            if (document.hidden) return;
-            void fetchNetworkAndBalance(address);
-        };
-
-        const id = setInterval(refresh, BALANCE_REFRESH_INTERVAL);
-
-        const onVisibilityChange = () => {
-            if (!document.hidden) {
-                refresh();
-            }
-        };
-        document.addEventListener('visibilitychange', onVisibilityChange);
-
-        return () => {
-            clearInterval(id);
-            document.removeEventListener('visibilitychange', onVisibilityChange);
-        };
+        void fetchNetworkAndBalance(state.address);
     }, [state.address, fetchNetworkAndBalance]);
+
+    useBalancePolling({
+        enabled: !!state.address && !state.isDemo,
+        intervalMs: BALANCE_REFRESH_INTERVAL,
+        onTick: refreshBalance,
+    });
 
     const performConnect = useCallback(async (attempt: number): Promise<boolean> => {
         const seq = ++operationSeqRef.current;
@@ -424,7 +403,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
 
         try {
             const connected = await withTimeout((async () => {
-                await setAllowed();
+                await adapter.setAllowed();
                 if (seq !== operationSeqRef.current) return false;
 
                 const access = await requestAccess();
@@ -444,7 +423,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
                     return false;
                 }
 
-                const { address: pubKey, error: addrError } = await getAddress();
+                const { address: pubKey, error: addrError } = await adapter.getAddress();
                 if (seq !== operationSeqRef.current) return false;
 
                 if (!pubKey || addrError) {
