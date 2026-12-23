@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { logger } from '../utils/logger'
 import { createReferenceId } from '../utils/referenceId'
 import { reportError } from '../utils/errorReporter'
+import { useOptionalT } from '../i18n'
 
 /**
  * How a boundary renders its fallback.
@@ -52,6 +53,105 @@ function areResetKeysEqual(
   if (!previous || !next) return false
   if (previous.length !== next.length) return false
   return previous.every((value, index) => Object.is(value, next[index]))
+}
+
+interface ErrorFallbackProps {
+  referenceId: string | null
+  supportHref: string
+  isPage: boolean
+  onReset: () => void
+}
+
+function ErrorFallback({
+  referenceId,
+  supportHref,
+  isPage,
+  onReset,
+}: ErrorFallbackProps) {
+  const t = useOptionalT()
+  const displayReferenceId = referenceId ?? t('error.referenceUnavailable')
+
+  return (
+    <div
+      role="alert"
+      className={
+        isPage
+          ? 'min-h-screen flex flex-col items-center justify-center gap-4 px-4 text-center'
+          : 'flex flex-col items-center justify-center gap-4 px-4 py-10 text-center'
+      }
+    >
+      <p className="text-4xl" aria-hidden="true">
+        ⚠️
+      </p>
+
+      <div
+        className="rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em]"
+        style={{
+          background: 'var(--danger-transparent)',
+          color: 'var(--danger)',
+        }}
+      >
+        {t('error.badge')}
+      </div>
+
+      <h1
+        className="text-xl font-semibold"
+        style={{ color: "var(--text-primary)" }}
+      >
+        {t('error.title')}
+      </h1>
+
+      <p
+        className="max-w-md text-sm"
+        style={{ color: "var(--text-secondary)" }}
+      >
+        {t('error.body')}
+      </p>
+
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-left text-sm">
+        <div style={{ color: "var(--text-secondary)" }}>
+          {t('error.referenceIdLabel')}
+        </div>
+        <div
+          className="font-semibold"
+          style={{ color: "var(--text-primary)" }}
+        >
+          {displayReferenceId}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        <button
+          className="btn-primary rounded-xl px-5 py-2 text-sm font-semibold"
+          onClick={onReset}
+        >
+          {t('error.tryAgain')}
+        </button>
+
+        <button
+          className="rounded-xl border border-[var(--border)] px-5 py-2 text-sm font-semibold"
+          style={{
+            color: "var(--text-primary)",
+            background: "transparent",
+          }}
+          onClick={() => window.location.reload()}
+        >
+          {t('error.refresh')}
+        </button>
+
+        <a
+          href={supportHref}
+          className="rounded-xl border border-[var(--border)] px-5 py-2 text-sm font-semibold"
+          style={{
+            color: "var(--text-primary)",
+            textDecoration: "none",
+          }}
+        >
+          {t('error.contactSupport')}
+        </a>
+      </div>
+    </div>
+  )
 }
 
 export default class ErrorBoundary extends Component<Props, State> {
@@ -112,89 +212,16 @@ export default class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.error) {
-      const referenceId = this.state.referenceId ?? 'Unavailable'
       const supportHref = `mailto:support@disciplr.app?subject=Error%20Reference%20${this.state.referenceId ?? 'unknown'}`
       const isPage = this.props.variant !== 'section'
 
       return (
-        <div
-          role="alert"
-          className={
-            isPage
-              ? 'min-h-screen flex flex-col items-center justify-center gap-4 px-4 text-center'
-              : 'flex flex-col items-center justify-center gap-4 px-4 py-10 text-center'
-          }
-        >
-          <p className="text-4xl" aria-hidden="true">
-            ⚠️
-          </p>
-
-          <div
-            className="rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-[0.18em]"
-            style={{
-              background: 'var(--danger-transparent)',
-              color: 'var(--danger)',
-            }}
-          >
-            500 error
-          </div>
-
-          <h1
-            className="text-xl font-semibold"
-            style={{ color: "var(--text-primary)" }}
-          >
-            Something went wrong
-          </h1>
-
-          <p
-            className="max-w-md text-sm"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            We couldn't complete that request. Please try again, or contact
-            support with the reference ID below.
-          </p>
-
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-left text-sm">
-            <div style={{ color: "var(--text-secondary)" }}>Reference ID</div>
-            <div
-              className="font-semibold"
-              style={{ color: "var(--text-primary)" }}
-            >
-              {referenceId}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <button
-              className="btn-primary rounded-xl px-5 py-2 text-sm font-semibold"
-              onClick={this.reset}
-            >
-              Try again
-            </button>
-
-            <button
-              className="rounded-xl border border-[var(--border)] px-5 py-2 text-sm font-semibold"
-              style={{
-                color: "var(--text-primary)",
-                background: "transparent",
-              }}
-              onClick={() => window.location.reload()}
-            >
-              Refresh
-            </button>
-
-            <a
-              href={supportHref}
-              className="rounded-xl border border-[var(--border)] px-5 py-2 text-sm font-semibold"
-              style={{
-                color: "var(--text-primary)",
-                textDecoration: "none",
-              }}
-            >
-              Contact support
-            </a>
-          </div>
-        </div>
+        <ErrorFallback
+          referenceId={this.state.referenceId}
+          supportHref={supportHref}
+          isPage={isPage}
+          onReset={this.reset}
+        />
       )
     }
 
