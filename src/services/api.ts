@@ -886,3 +886,109 @@ export async function apiStats(creator?: string): Promise<ApiStats> {
   }
   return parsed.value;
 }
+
+export interface ApiApprovalStatus {
+  approvedCount: number;
+  approvalThreshold: number;
+  isApproved: boolean;
+  approvals: string[];
+}
+
+/**
+ * Parse `{ milestone, approvalStatus }` (or a bare approval status object).
+ * Invalid entries are reported as issues so the caller can drop or fail the
+ * response instead of rendering a misleading progress bar.
+ */
+export function parseApprovalStatus(raw: unknown): ParseResult<ApiApprovalStatus> {
+  if (!isRecord(raw)) {
+    return { ok: false, issues: ["Approval status must be an object."] };
+  }
+  const source = isRecord(raw.approvalStatus) ? raw.approvalStatus : raw;
+  const issues: string[] = [];
+  if (
+    typeof source.approvedCount !== "number" ||
+    !Number.isFinite(source.approvedCount) ||
+    source.approvedCount < 0
+  ) {
+    issues.push("Approval status approvedCount must be a non-negative finite number.");
+  }
+  if (
+    typeof source.approvalThreshold !== "number" ||
+    !Number.isFinite(source.approvalThreshold) ||
+    source.approvalThreshold < 1
+  ) {
+    issues.push("Approval status approvalThreshold must be a finite number of at least 1.");
+  }
+  if (typeof source.isApproved !== "boolean") {
+    issues.push("Approval status isApproved must be a boolean.");
+  }
+  const approvals: string[] = [];
+  if (!Array.isArray(source.approvals)) {
+    issues.push("Approval status approvals must be an array.");
+  } else {
+    source.approvals.forEach((entry, index) => {
+      if (typeof entry === "string" && entry.trim().length > 0) {
+        approvals.push(entry);
+        return;
+      }
+      if (isRecord(entry)) {
+        const address = entry.address ?? entry.verifier ?? entry.wallet;
+        if (typeof address === "string" && address.trim().length > 0) {
+          approvals.push(address);
+          return;
+        }
+      }
+      issues.push(`Approval status approvals[${index}] must be a verifier address.`);
+    });
+  }
+  if (issues.length > 0) return { ok: false, issues };
+  return {
+    ok: true,
+    value: {
+      approvedCount: source.approvedCount as number,
+      approvalThreshold: source.approvalThreshold as number,
+      isApproved: source.isApproved as boolean,
+      approvals: Array.from(new Set(approvals)),
+    },
+  };
+}
+
+export async function apiGetApprovalStatus(
+  vaultId: string,
+  milestoneId: string,
+): Promise<ApiApprovalStatus> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  if (!vaultId || !milestoneId) {
+    throw new ApiError("Approval status is missing API identifiers.", 0);
+  }
+  const endpoint = `/vaults/${encodeURIComponent(vaultId)}/milestones/${encodeURIComponent(milestoneId)}/approval-status`;
+  const raw = await request<unknown>(endpoint);
+  const parsed = parseApprovalStatus(raw);
+  if (!parsed.ok) {
+    throw invalidResponseError(endpoint, parsed.issues);
+  }
+  return parsed.value;
+}
+
+export interface ApproveMilestoneInput {
+  vaultId: string;
+  milestoneId: string;
+  verifier?: string;
+  notes?: string;
+}
+
+export async function apiApproveMilestone(input: ApproveMilestoneInput): Promise<void> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  if (!input.vaultId || !input.milestoneId) {
+    throw new ApiError("Approval is missing API identifiers.", 0);
+  }
+  const endpoint = `/vaults/${encodeURIComponent(input.vaultId)}/milestones/${encodeURIComponent(input.milestoneId)}/approve`;
+  await request(endpoint, {
+    method: "POST",
+    body: JSON.stringify({
+      verifier: input.verifier ?? "",
+      approvalStatus: "approved",
+      ...(input.notes ? { notes: input.notes } : {}),
+    }),
+  });
+}

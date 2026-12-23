@@ -8,6 +8,7 @@ import { computeVerifierMetrics, CRITICAL_DAYS_THRESHOLD } from '../utils/verifi
 import { useVerifierStore, type ValidationDecisionOutcome } from '../Zustand/Store';
 import { useOnRecovered } from '../hooks/useOnRecovered';
 import { StatusChip } from '../components/StatusChip';
+import { ApprovalProgressChip } from '../components/ApprovalProgressChip';
 import { filterPending } from '../utils/filterPending';
 import { sortPending, type PendingSortKey, type SortDirection } from '../utils/sortPending';
 import {
@@ -433,6 +434,7 @@ export default function PendingValidations() {
                       <div className="flex items-center gap-2">
                         <Text role="body" as="p" className="font-semibold" style={{ color: 'var(--text)' }}>{task.vaultName}</Text>
                         <StatusChip status="pending_validation" size="sm" />
+                        <ApprovalProgressChip vaultId={task.vaultId} milestoneId={task.milestoneId} />
                       </div>
                       <Text role="body" as="p" className="text-sm mt-1" style={{ color: 'var(--muted)' }}>{task.milestone}</Text>
                     </td>

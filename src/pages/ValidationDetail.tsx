@@ -2,8 +2,11 @@ import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Breadcrumb from '../components/Breadcrumb';
 import { Text } from '../components/Text';
-import { useVerifierStore } from '../Zustand/Store';
+import { useVerifierStore, type ValidationDecisionOutcome } from '../Zustand/Store';
+import { AddressDisplay } from '../components/AddressDisplay';
 import { ConfirmationModal } from '../components/ConfirmationModal';
+import { useApprovalStatus } from '../hooks/useApprovalStatus';
+import { useOptionalWallet } from '../context/WalletContext';
 import { SafeLink } from '../components/SafeLink';
 import { isCriteriaGateOpen } from '../utils/criteriaGate';
 import { classifyEvidenceUrl, EVIDENCE_BADGE_COLORS } from '../utils/evidenceKind';
@@ -80,6 +83,8 @@ export default function ValidationDetail() {
   const approveValidation = useVerifierStore((state) => state.approveValidation);
   const rejectValidation = useVerifierStore((state) => state.rejectValidation);
   const loadQueue = useVerifierStore((state) => state.loadQueue);
+  const wallet = useOptionalWallet();
+  const walletAddress = wallet?.address ?? null;
 
   useEffect(() => {
     if (typeof loadQueue === 'function') void loadQueue();
@@ -94,6 +99,7 @@ export default function ValidationDetail() {
   const [checkedCriteria, setCheckedCriteria] = useState<Set<string>>(new Set());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
   // Input validation & boundary handling for vaultId and store state
   const cleanVaultId = typeof vaultId === 'string' ? vaultId.trim() : '';
@@ -101,6 +107,9 @@ export default function ValidationDetail() {
   const task = taskList.find((t) => Boolean(t) && t.id === cleanVaultId);
   useDocumentTitle(task?.vaultName ? `${task.vaultName} · Validation` : '');
   const { notes, setNotes, clearDraft } = useNotesDraft(task?.id);
+  const approvalStatusHook = useApprovalStatus(task?.vaultId, task?.milestoneId);
+  const approvalStatus = approvalStatusHook?.approvalStatus ?? null;
+  const refreshApprovalStatus = approvalStatusHook?.refresh;
 
   // Deduplicate and sanitize criteria strings
   const rawCriteria = Array.isArray(task?.criteria) ? task.criteria : [];
@@ -114,8 +123,17 @@ export default function ValidationDetail() {
   useEffect(() => {
     setCheckedCriteria(new Set());
     setActionError(null);
+    setInfoMessage(null);
     setIsSubmitting(false);
   }, [task?.id]);
+
+  const approvals = approvalStatus?.approvals ?? [];
+  const approvalThreshold = approvalStatus?.approvalThreshold ?? 1;
+  const approvedCount = approvalStatus?.approvedCount ?? 0;
+  const showApprovalProgress = Boolean(approvalStatus) && approvalThreshold > 1;
+  const walletHasApproved = Boolean(walletAddress && approvals.includes(walletAddress));
+  const approvalAlreadyComplete = approvalStatus?.isApproved === true;
+  const approveBlocked = walletHasApproved || approvalAlreadyComplete;
 
   if (!task || !task.id) {
     return (
@@ -154,7 +172,12 @@ export default function ValidationDetail() {
       setActionError('Cannot initiate approval: milestone criteria gate is not open.');
       return;
     }
+    if (action === 'approve' && approveBlocked) {
+      setActionError('You have already approved this milestone.');
+      return;
+    }
     setActionError(null);
+    setInfoMessage(null);
     setConfirmAction(action);
     setIsModalOpen(true);
   };
@@ -180,6 +203,7 @@ export default function ValidationDetail() {
 
     setIsSubmitting(true);
     setActionError(null);
+    setInfoMessage(null);
 
     try {
       const result = decision === 'approve'
@@ -187,10 +211,36 @@ export default function ValidationDetail() {
         : rejectValidation(task.id, modalNotes);
 
       if (result && typeof (result as Promise<unknown>).then === 'function') {
-        (result as Promise<unknown>)
-          .then(() => {
+        (result as Promise<void | ValidationDecisionOutcome[]>)
+          .then(async (outcomes) => {
             clearDraft();
             setIsModalOpen(false);
+            if (decision === 'approve') {
+              const alreadyApproved =
+                Array.isArray(outcomes) && outcomes.some((outcome) => outcome.alreadyApproved);
+              // Refresh the queue and the approval progress after an approval.
+              if (typeof loadQueue === 'function') void loadQueue({ force: true });
+              const refreshed =
+                typeof refreshApprovalStatus === 'function'
+                  ? (await refreshApprovalStatus()) ?? approvalStatus
+                  : approvalStatus;
+              if (alreadyApproved) {
+                setInfoMessage(
+                  'You have already approved this milestone. Your earlier approval is recorded.',
+                );
+                return;
+              }
+              if (refreshed && refreshed.approvalThreshold > 1 && !refreshed.isApproved) {
+                const remaining = Math.max(
+                  0,
+                  refreshed.approvalThreshold - refreshed.approvedCount,
+                );
+                setInfoMessage(
+                  `Approval recorded. Waiting for ${remaining} more approval${remaining === 1 ? '' : 's'}.`,
+                );
+                return;
+              }
+            }
             navigate('/verifier/queue');
           })
           .catch((err) => {
@@ -204,6 +254,9 @@ export default function ValidationDetail() {
       } else {
         clearDraft();
         setIsModalOpen(false);
+        if (decision === 'approve' && typeof loadQueue === 'function') {
+          void loadQueue({ force: true });
+        }
         navigate('/verifier/queue');
         setIsSubmitting(false);
       }
@@ -275,6 +328,20 @@ export default function ValidationDetail() {
           >
             Dismiss
           </button>
+        </div>
+      )}
+
+      {infoMessage && (
+        <div
+          role="status"
+          className="p-4 rounded-lg text-sm font-medium"
+          style={{
+            background: 'var(--accent-transparent)',
+            color: 'var(--text)',
+            border: '1px solid var(--accent)',
+          }}
+        >
+          {infoMessage}
         </div>
       )}
 
@@ -371,6 +438,58 @@ export default function ValidationDetail() {
           <section className="p-6 border rounded-lg shadow-sm flex flex-col h-full" style={{ background: 'var(--bg)', borderColor: 'var(--border)' }}>
             <Text role="display" as="h2" className="mb-4">Verification Actions</Text>
 
+            {showApprovalProgress && approvalStatus && (
+              <section
+                aria-label="Approval progress"
+                className="mb-6 flex flex-col gap-2"
+                data-testid="approval-progress"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <Text role="body" as="p" className="font-medium text-sm">Approval Progress</Text>
+                  <Text role="body" as="span" className="text-sm">
+                    <span>{approvedCount} of {approvalThreshold}</span> approvals
+                  </Text>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="Approval progress"
+                  aria-valuemin={0}
+                  aria-valuenow={approvedCount}
+                  aria-valuemax={approvalThreshold}
+                  aria-valuetext={`${approvedCount} of ${approvalThreshold} approvals`}
+                  className="h-2 w-full rounded-full overflow-hidden"
+                  style={{ background: 'var(--surface-raised)' }}
+                >
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${Math.min(100, Math.round((approvedCount / approvalThreshold) * 100))}%`,
+                      background: 'var(--success)',
+                    }}
+                  />
+                </div>
+                {approvals.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    <Text role="caption" as="p" style={{ color: 'var(--muted)' }}>
+                      Approved by
+                    </Text>
+                    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                      {approvals.map((address) => (
+                        <li key={address}>
+                          <AddressDisplay address={address} />
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {walletHasApproved && (
+                  <Text role="caption" as="p" style={{ color: 'var(--muted)' }}>
+                    You have already approved this milestone.
+                  </Text>
+                )}
+              </section>
+            )}
+
             {sanitizedCriteria.length > 0 && (
               <fieldset className="mb-6 flex flex-col gap-2">
                 <legend className="font-medium text-sm mb-2">
@@ -413,14 +532,14 @@ export default function ValidationDetail() {
             <div className="flex flex-col gap-3 mt-auto">
               <button
                 onClick={() => handleOpenModal('approve')}
-                disabled={!gateOpen || isSubmitting}
-                aria-disabled={!gateOpen || isSubmitting}
+                disabled={!gateOpen || isSubmitting || approveBlocked}
+                aria-disabled={!gateOpen || isSubmitting || approveBlocked}
                 className="w-full py-3 font-bold rounded transition disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{
-                  background: gateOpen ? 'var(--success)' : 'var(--muted)',
+                  background: gateOpen && !approveBlocked ? 'var(--success)' : 'var(--muted)',
                   color: 'white',
-                  cursor: gateOpen && !isSubmitting ? 'pointer' : 'not-allowed',
-                  opacity: gateOpen && !isSubmitting ? 1 : 0.5,
+                  cursor: gateOpen && !isSubmitting && !approveBlocked ? 'pointer' : 'not-allowed',
+                  opacity: gateOpen && !isSubmitting && !approveBlocked ? 1 : 0.5,
                 }}
               >
                 {isSubmitting && confirmAction === 'approve' ? 'Approving…' : 'Approve Milestone'}

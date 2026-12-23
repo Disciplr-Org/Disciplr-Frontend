@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import ValidationDetail from '../ValidationDetail';
 import { useVerifierStore } from '../../Zustand/Store';
 import { getNotesDraftKey } from '../../utils/notesDraft';
+import { clearCache } from '../../services/queryCache';
 
 // Mock focus-trap-react as it can be tricky in jsdom
 vi.mock('focus-trap-react', () => ({
@@ -14,6 +15,15 @@ vi.mock('focus-trap-react', () => ({
 vi.mock('../../Zustand/Store', () => ({
   useVerifierStore: vi.fn(),
 }));
+
+const walletMock = vi.hoisted(() => ({ address: null as string | null }));
+vi.mock('../../context/WalletContext', async () => {
+  const actual = await vi.importActual<typeof import('../../context/WalletContext')>('../../context/WalletContext');
+  return {
+    ...actual,
+    useOptionalWallet: () => (walletMock.address ? { address: walletMock.address } : undefined),
+  };
+});
 
 const mockNavigate = vi.fn();
 let mockVaultId = 'v-101';
@@ -935,5 +945,168 @@ describe('ValidationDetail Page', () => {
         resolveAction!(true);
       });
     });
+  });
+});
+
+describe('ValidationDetail multi-verifier approvals', () => {
+  const apiResponse = (data: unknown, status = 200) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => ({ data }),
+  });
+
+  const approvalStatusPayload = (
+    approvedCount: number,
+    approvalThreshold: number,
+    approvals: string[],
+  ) => ({
+    milestone: { id: 'm-1', vaultId: 'vault-1', approvalThreshold },
+    approvalStatus: {
+      approvedCount,
+      approvalThreshold,
+      isApproved: approvedCount >= approvalThreshold,
+      approvals,
+    },
+  });
+
+  const approver = 'GAPPROVERAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+  const otherWallet = 'GWALLETBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+  const multiTask = {
+    ...mockPendingValidations[0],
+    vaultId: 'vault-1',
+    milestoneId: 'm-1',
+  };
+
+  const renderDetail = () =>
+    render(
+      <MemoryRouter initialEntries={['/verifier/v-101']}>
+        <ValidationDetail />
+      </MemoryRouter>
+    );
+
+  const mockApprove = vi.fn();
+  const mockReject = vi.fn();
+
+  beforeEach(() => {
+    walletMock.address = null;
+    mockNavigate.mockClear();
+    clearCache();
+    mockApprove.mockReset();
+    mockReject.mockReset();
+    vi.mocked(useVerifierStore).mockImplementation(
+      (selector: (s: unknown) => unknown) =>
+        selector({
+          pendingValidations: mockPendingValidations,
+          approveValidation: mockApprove,
+          rejectValidation: mockReject,
+        }),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    walletMock.address = null;
+    clearCache();
+  });
+
+  function mockMultiStore(overrides: Record<string, unknown> = {}) {
+    vi.mocked(useVerifierStore).mockImplementation(
+      (selector: (s: unknown) => unknown) =>
+        selector({
+          pendingValidations: [multiTask],
+          approveValidation: mockApprove,
+          rejectValidation: mockReject,
+          ...overrides,
+        }),
+    );
+  }
+
+  it('renders "1 of 3" approval progress with an accessible progressbar', async () => {
+    vi.stubEnv('VITE_API', 'https://api.test/api');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(apiResponse(approvalStatusPayload(1, 3, [approver])));
+    vi.stubGlobal('fetch', fetchMock);
+    mockMultiStore();
+
+    renderDetail();
+
+    expect(await screen.findByTestId('approval-progress')).toBeInTheDocument();
+    const progressbar = screen.getByRole('progressbar', { name: 'Approval progress' });
+    expect(progressbar).toHaveAttribute('aria-valuenow', '1');
+    expect(progressbar).toHaveAttribute('aria-valuemax', '3');
+    expect(screen.getByText('1 of 3')).toBeInTheDocument();
+  });
+
+  it('disables Approve when the connected wallet is in the approvals list', async () => {
+    vi.stubEnv('VITE_API', 'https://api.test/api');
+    walletMock.address = approver;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(apiResponse(approvalStatusPayload(1, 3, [approver]))),
+    );
+    mockMultiStore();
+
+    renderDetail();
+
+    await screen.findByTestId('approval-progress');
+    expect(screen.getByRole('button', { name: /Approve Milestone/i })).toBeDisabled();
+    expect(screen.getByText('You have already approved this milestone.')).toBeInTheDocument();
+  });
+
+  it('keeps Approve enabled when a different verifier already approved', async () => {
+    vi.stubEnv('VITE_API', 'https://api.test/api');
+    walletMock.address = otherWallet;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(apiResponse(approvalStatusPayload(1, 3, [approver]))),
+    );
+    mockMultiStore();
+
+    renderDetail();
+
+    await screen.findByTestId('approval-progress');
+    expect(screen.getByRole('button', { name: /Approve Milestone/i })).not.toBeDisabled();
+  });
+
+  it('shows an informational message and refreshes the queue on a 409 already-approved response', async () => {
+    const loadQueue = vi.fn().mockResolvedValue(undefined);
+    mockApprove.mockResolvedValue([{ id: 'v-101', ok: true, alreadyApproved: true }]);
+    mockMultiStore({ loadQueue });
+
+    renderDetail();
+
+    fireEvent.click(screen.getByText('Approve Milestone'));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Approve/i }));
+
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent(/already approved this milestone/i);
+    expect(loadQueue).toHaveBeenCalledWith({ force: true });
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('refetches approval status and the queue after a partial multi-verifier approval', async () => {
+    vi.stubEnv('VITE_API', 'https://api.test/api');
+    walletMock.address = otherWallet;
+    const loadQueue = vi.fn().mockResolvedValue(undefined);
+    mockApprove.mockResolvedValue([{ id: 'v-101', ok: true }]);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(apiResponse(approvalStatusPayload(1, 3, [approver])))
+      .mockResolvedValueOnce(apiResponse(approvalStatusPayload(2, 3, [approver, otherWallet])));
+    vi.stubGlobal('fetch', fetchMock);
+    mockMultiStore({ loadQueue });
+
+    renderDetail();
+
+    await screen.findByTestId('approval-progress');
+    fireEvent.click(screen.getByText('Approve Milestone'));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Approve/i }));
+
+    expect(await screen.findByText(/Waiting for 1 more approval\./)).toBeInTheDocument();
+    expect(loadQueue).toHaveBeenCalledWith({ force: true });
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 });

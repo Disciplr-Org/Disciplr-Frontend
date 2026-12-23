@@ -6,6 +6,8 @@ export interface ApiMilestone {
   amount: string;
   dueDate: string;
   status: 'pending' | 'completed' | 'failed';
+  /** Number of verifier approvals required; defaults to 1. */
+  approvalThreshold?: number;
 }
 
 export interface ApiActivity {
@@ -102,6 +104,7 @@ interface QueuedFailure {
 export class FakeApi {
   private vaults: Map<string, ApiVault> = new Map();
   private transactions: ApiActivity[] = [];
+  private approvals: Map<string, string[]> = new Map();
   private nextVaultIndex = 1;
   private failureQueue: QueuedFailure[] = [];
   private responseDelayMs = 0;
@@ -113,6 +116,7 @@ export class FakeApi {
   public reset(initialVaults: ApiVault[] = [createDefaultSeedVault()]) {
     this.vaults.clear();
     this.transactions = [];
+    this.approvals = new Map();
     this.nextVaultIndex = 1;
     this.failureQueue = [];
     this.responseDelayMs = 0;
@@ -351,6 +355,142 @@ export class FakeApi {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ data: vault }),
+      });
+    }
+
+    // 4b. GET /vaults/:id/milestones/:mId/approval-status
+    const approvalStatusMatch = path.match(/^\/vaults\/([^/]+)\/milestones\/([^/]+)\/approval-status$/);
+    if (method === 'GET' && approvalStatusMatch) {
+      const vaultId = decodeURIComponent(approvalStatusMatch[1]);
+      const milestoneId = decodeURIComponent(approvalStatusMatch[2]);
+      const vault = this.vaults.get(vaultId);
+      if (!vault) {
+        return route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Vault not found' }),
+        });
+      }
+      const milestone = vault.milestones.find((m) => m.id === milestoneId);
+      if (!milestone) {
+        return route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Milestone not found' }),
+        });
+      }
+      const approvalThreshold = Math.max(1, milestone.approvalThreshold ?? 1);
+      const approvals = this.approvals.get(`${vaultId}:${milestoneId}`) ?? [];
+      const approvedCount = milestone.status === 'completed' ? Math.max(approvals.length, approvalThreshold) : approvals.length;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: {
+            milestone: { id: milestone.id, vaultId: vault.id, approvalThreshold },
+            approvalStatus: {
+              approvedCount,
+              approvalThreshold,
+              isApproved: milestone.status === 'completed' || approvedCount >= approvalThreshold,
+              approvals,
+            },
+          },
+        }),
+      });
+    }
+
+    // 4c. POST /vaults/:id/milestones/:mId/approve
+    const approveMatch = path.match(/^\/vaults\/([^/]+)\/milestones\/([^/]+)\/approve$/);
+    if (method === 'POST' && approveMatch) {
+      const vaultId = decodeURIComponent(approveMatch[1]);
+      const milestoneId = decodeURIComponent(approveMatch[2]);
+      const vault = this.vaults.get(vaultId);
+      if (!vault) {
+        return route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Vault not found' }),
+        });
+      }
+      const milestone = vault.milestones.find((m) => m.id === milestoneId);
+      if (!milestone) {
+        return route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Milestone not found' }),
+        });
+      }
+      const body = (request.postDataJSON() ?? {}) as { verifier?: string };
+      const verifier =
+        typeof body.verifier === 'string' && body.verifier.trim()
+          ? body.verifier.trim()
+          : DEMO_ADDRESS;
+      const key = `${vaultId}:${milestoneId}`;
+      const existing = this.approvals.get(key) ?? [];
+      if (existing.includes(verifier)) {
+        return route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Verifier has already approved this milestone' }),
+        });
+      }
+
+      const approvals = [...existing, verifier];
+      this.approvals.set(key, approvals);
+      const approvalThreshold = Math.max(1, milestone.approvalThreshold ?? 1);
+      const isApproved = milestone.status === 'completed' || approvals.length >= approvalThreshold;
+      let milestoneCompleted = false;
+      const nowIso = new Date().toISOString();
+
+      if (isApproved && milestone.status !== 'completed') {
+        milestone.status = 'completed';
+        milestoneCompleted = true;
+        vault.updatedAt = nowIso;
+        const validateTx: ApiActivity = {
+          id: `tx-val-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          type: 'validate',
+          vaultId: vault.id,
+          amount: milestone.amount,
+          status: 'confirmed',
+          hash: `0xval${milestone.id.replace(/[^a-zA-Z0-9]/g, '')}000000000000000000`,
+          memo: `Validated milestone: ${milestone.title}`,
+          createdAt: nowIso,
+        };
+        this.transactions.push(validateTx);
+        vault.activity = vault.activity ? [...vault.activity, validateTx] : [validateTx];
+
+        if (vault.milestones.every((m) => m.status === 'completed')) {
+          vault.status = 'completed';
+          const releaseTx: ApiActivity = {
+            id: `tx-rel-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            type: 'release',
+            vaultId: vault.id,
+            amount: vault.amount,
+            status: 'confirmed',
+            hash: `0xrel${vault.id.replace(/[^a-zA-Z0-9]/g, '')}000000000000000000`,
+            memo: `Funds released for vault: ${vault.name}`,
+            createdAt: nowIso,
+          };
+          this.transactions.push(releaseTx);
+          vault.activity.push(releaseTx);
+        }
+      }
+
+      return route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: {
+            approval: { verifier, approvalStatus: 'approved' },
+            approvalStatus: {
+              approvedCount: approvals.length,
+              approvalThreshold,
+              isApproved,
+              approvals,
+            },
+            milestoneCompleted,
+          },
+        }),
       });
     }
 

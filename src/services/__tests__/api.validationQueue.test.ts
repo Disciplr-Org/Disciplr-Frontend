@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { apiListPendingValidations, apiSubmitValidation } from "../api";
+import {
+  apiApproveMilestone,
+  apiGetApprovalStatus,
+  apiListPendingValidations,
+  apiSubmitValidation,
+  parseApprovalStatus,
+} from "../api";
 
 const apiResponse = (data: unknown, status = 200) => ({
   ok: status >= 200 && status < 300,
@@ -99,10 +105,66 @@ describe("verifier queue API helpers", () => {
     expect(JSON.parse(String(init.body))).toMatchObject({ reason: "evidence missing" });
   });
 
+  it("reads multi-verifier approval status for a milestone", async () => {
+    fetchMock.mockResolvedValueOnce(
+      apiResponse({
+        milestone: { id: "m-1", vaultId: "vault-1", approvalThreshold: 3 },
+        approvalStatus: {
+          approvedCount: 1,
+          approvalThreshold: 3,
+          isApproved: false,
+          approvals: ["GVERIFIER"],
+        },
+      }),
+    );
+
+    const status = await apiGetApprovalStatus("vault-1", "m-1");
+
+    expect(status).toEqual({
+      approvedCount: 1,
+      approvalThreshold: 3,
+      isApproved: false,
+      approvals: ["GVERIFIER"],
+    });
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      "https://api.test/api/vaults/vault-1/milestones/m-1/approval-status",
+    );
+  });
+
+  it("rejects a malformed approval status payload", () => {
+    expect(
+      parseApprovalStatus({ approvalStatus: { approvedCount: -1, approvalThreshold: 0, isApproved: "yes", approvals: "nope" } }),
+    ).toMatchObject({ ok: false });
+  });
+
+  it("posts one verifier approval to the milestone approve endpoint", async () => {
+    fetchMock.mockResolvedValueOnce(apiResponse({}));
+
+    await apiApproveMilestone({
+      vaultId: "vault-1",
+      milestoneId: "m-1",
+      verifier: "GVERIFIER",
+      notes: "looks good",
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://api.test/api/vaults/vault-1/milestones/m-1/approve");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      verifier: "GVERIFIER",
+      approvalStatus: "approved",
+      notes: "looks good",
+    });
+  });
+
   it("does not fetch when the API is unset", async () => {
     vi.stubEnv("VITE_API", "");
 
     await expect(apiListPendingValidations()).rejects.toThrow("API not configured");
+    await expect(apiGetApprovalStatus("vault-1", "m-1")).rejects.toThrow("API not configured");
+    await expect(
+      apiApproveMilestone({ vaultId: "vault-1", milestoneId: "m-1", verifier: "GVERIFIER" }),
+    ).rejects.toThrow("API not configured");
     await expect(
       apiSubmitValidation({
         id: "vault-1:m-1",

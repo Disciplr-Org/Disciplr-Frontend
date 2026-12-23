@@ -1,13 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockSubmitValidation, mockListPendingValidations } = vi.hoisted(() => ({
+const {
+  mockSubmitValidation,
+  mockListPendingValidations,
+  mockGetApprovalStatus,
+  mockApproveMilestone,
+} = vi.hoisted(() => ({
   mockSubmitValidation: vi.fn(),
   mockListPendingValidations: vi.fn(),
+  mockGetApprovalStatus: vi.fn(),
+  mockApproveMilestone: vi.fn(),
 }));
 
 vi.mock("../../services/vaultService", () => ({
   submitValidation: mockSubmitValidation,
   listPendingValidations: mockListPendingValidations,
+  getApprovalStatus: mockGetApprovalStatus,
+  approveMilestone: mockApproveMilestone,
 }));
 
 import { useVerifierStore, type ValidationTask } from "../Store";
@@ -28,8 +37,17 @@ describe("verifier store — API mode", () => {
     vi.stubEnv("VITE_API", "https://api.test/api");
     mockSubmitValidation.mockReset();
     mockListPendingValidations.mockReset();
+    mockGetApprovalStatus.mockReset();
+    mockApproveMilestone.mockReset();
     mockSubmitValidation.mockResolvedValue(undefined);
     mockListPendingValidations.mockResolvedValue([]);
+    mockGetApprovalStatus.mockResolvedValue({
+      approvedCount: 0,
+      approvalThreshold: 1,
+      isApproved: false,
+      approvals: [],
+    });
+    mockApproveMilestone.mockResolvedValue(undefined);
     useVerifierStore.setState({
       pendingValidations: [
         task("a", { vaultId: "vault-a", milestoneId: "m-a" }),
@@ -110,8 +128,8 @@ describe("verifier store — API mode", () => {
     const first = useVerifierStore.getState().approveValidation("a", "note");
     const second = useVerifierStore.getState().approveValidation("a", "note");
 
-    await Promise.resolve();
-    expect(mockSubmitValidation).toHaveBeenCalledTimes(1);
+    // The approval flow reads the milestone threshold before submitting.
+    await vi.waitFor(() => expect(mockSubmitValidation).toHaveBeenCalledTimes(1));
     resolveSubmit();
     await Promise.all([first, second]);
     expect(useVerifierStore.getState().validationHistory.map((item) => item.id)).toEqual(["a"]);

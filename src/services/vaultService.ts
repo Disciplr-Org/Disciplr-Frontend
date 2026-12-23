@@ -12,7 +12,7 @@
 
 import type { Vault, VaultTransaction, Milestone } from "../types/vault";
 import type { ValidationTask } from "../Zustand/Store";
-import type { SubmitValidationInput } from "./api";
+import type { SubmitValidationInput, ApiApprovalStatus } from "./api";
 import { MASTER_VAULTS } from "../fixtures/vaults";
 import { MASTER_ACTIVITY } from "../fixtures/transactions";
 import { initialPending } from "../fixtures/validations";
@@ -35,6 +35,9 @@ import {
   apiFailVault,
   apiListPendingValidations,
   apiSubmitValidation,
+  apiGetApprovalStatus,
+  apiApproveMilestone,
+  type ApproveMilestoneInput,
   apiListActivity,
   apiListTransactions,
   apiStats,
@@ -78,6 +81,47 @@ export function listPendingValidations(options?: CacheOptions): Promise<Validati
 export async function submitValidation(input: SubmitValidationInput): Promise<void> {
   if (!isApiEnabled()) return;
   await apiSubmitValidation(input);
+  invalidatePendingValidationsCache();
+}
+
+// ── Multi-verifier approvals ─────────────────────────────────────────────────
+// Approval status is cached per milestone with a short TTL so the progress UI
+// and the store's threshold branch share one request, while stale data is
+// refreshed quickly after an approval.
+export const APPROVAL_STATUS_CACHE_TTL = { staleMs: 5_000, maxAgeMs: 30_000 } as const;
+
+export function approvalStatusCacheKey(vaultId: string, milestoneId: string): string {
+  return `validations:approval:${vaultId}:${milestoneId}`;
+}
+
+export function invalidateApprovalStatusCache(vaultId?: string, milestoneId?: string): void {
+  if (vaultId && milestoneId) {
+    invalidate(approvalStatusCacheKey(vaultId, milestoneId));
+    return;
+  }
+  invalidate("validations:approval:");
+}
+
+/** Approval progress for one milestone; null when the API is disabled. */
+export function getApprovalStatus(
+  vaultId: string,
+  milestoneId: string,
+  options?: CacheOptions,
+): Promise<ApiApprovalStatus | null> {
+  if (!isApiEnabled()) return Promise.resolve(null);
+  if (!vaultId || !milestoneId) return Promise.resolve(null);
+  return cached(
+    approvalStatusCacheKey(vaultId, milestoneId),
+    () => apiGetApprovalStatus(vaultId, milestoneId),
+    { ...APPROVAL_STATUS_CACHE_TTL, ...options },
+  );
+}
+
+/** Record one verifier's approval through the multi-verifier endpoint. */
+export async function approveMilestone(input: ApproveMilestoneInput): Promise<void> {
+  if (!isApiEnabled()) return;
+  await apiApproveMilestone(input);
+  invalidateApprovalStatusCache(input.vaultId, input.milestoneId);
   invalidatePendingValidationsCache();
 }
 

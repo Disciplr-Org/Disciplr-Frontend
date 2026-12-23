@@ -2,11 +2,17 @@ import { create } from "zustand";
 import type { Notification } from "@/components/Notification/exampleNotification/example";
 import { initialPending, initialHistory } from "../fixtures/validations";
 import {
+  ApiError,
   isApiEnabled,
   type SubmitValidationInput,
   type ValidationDecision,
 } from "../services/api";
-import { listPendingValidations, submitValidation } from "../services/vaultService";
+import {
+  approveMilestone,
+  getApprovalStatus,
+  listPendingValidations,
+  submitValidation,
+} from "../services/vaultService";
 import { createSingleFlightRunner, type SingleFlightRunner } from "../utils/singleFlight";
 import { logger } from "../utils/logger";
 
@@ -114,6 +120,8 @@ export type ValidationDecisionOutcome = {
   id: string;
   ok: boolean;
   error?: string;
+  /** True when the API answered 409 because this verifier already approved. */
+  alreadyApproved?: boolean;
 };
 
 type QueueLoadOptions = { force?: boolean };
@@ -121,7 +129,7 @@ type QueueLoadOptions = { force?: boolean };
 type VerifierStoreType = {
   pendingValidations: ValidationTask[];
   validationHistory: ValidationTask[];
-  approveValidation: (id: string, notes?: string) => void | Promise<void>;
+  approveValidation: (id: string, notes?: string) => void | Promise<void | ValidationDecisionOutcome[]>;
   rejectValidation: (id: string, notes?: string) => void | Promise<void>;
   batchApprove: (ids: string[], notes?: string) => void | Promise<ValidationDecisionOutcome[]>;
   batchReject: (ids: string[], notes?: string) => void | Promise<ValidationDecisionOutcome[]>;
@@ -132,10 +140,42 @@ type VerifierStoreType = {
 
 const submissionRunners = new Map<string, SingleFlightRunner<[SubmitValidationInput], void>>();
 
+/**
+ * Send one decision to the API. Approvals first read the milestone's approval
+ * threshold: multi-verifier milestones (threshold > 1) post to the /approve
+ * endpoint so each verifier is recorded once, while single-verifier milestones
+ * keep the existing /validate path unchanged. If the threshold cannot be read,
+ * fall back to the existing validate path.
+ */
+async function submitDecisionToApi(input: SubmitValidationInput): Promise<void> {
+  if (input.decision === 'approve') {
+    let threshold = 1;
+    try {
+      const approvalStatus = await getApprovalStatus(input.vaultId, input.milestoneId);
+      threshold = approvalStatus?.approvalThreshold ?? 1;
+    } catch (error) {
+      logger.warn(
+        '[useVerifierStore] Unable to load approval threshold; using the single-approver validate path.',
+        { error: errorMessage(error) },
+      );
+    }
+    if (threshold > 1) {
+      await approveMilestone({
+        vaultId: input.vaultId,
+        milestoneId: input.milestoneId,
+        verifier: input.verifier,
+        notes: input.notes,
+      });
+      return;
+    }
+  }
+  await submitValidation(input);
+}
+
 function getSubmissionRunner(taskId: string): SingleFlightRunner<[SubmitValidationInput], void> {
   let runner = submissionRunners.get(taskId);
   if (!runner) {
-    runner = createSingleFlightRunner((input: SubmitValidationInput) => submitValidation(input));
+    runner = createSingleFlightRunner((input: SubmitValidationInput) => submitDecisionToApi(input));
     submissionRunners.set(taskId, runner);
   }
   return runner;
@@ -143,6 +183,10 @@ function getSubmissionRunner(taskId: string): SingleFlightRunner<[SubmitValidati
 
 function errorMessage(error: unknown): string {
   return error instanceof Error && error.message.trim() ? error.message : 'Unknown validation error.';
+}
+
+function isAlreadyApprovedConflict(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409;
 }
 
 function applyDecision(
@@ -230,6 +274,9 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
           });
           return { id: task.id, ok: true };
         } catch (error) {
+          if (decision === 'approve' && isAlreadyApprovedConflict(error)) {
+            return { id: task.id, ok: true, alreadyApproved: true };
+          }
           return { id: task.id, ok: false, error: errorMessage(error) };
         }
       }),
@@ -256,6 +303,7 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
       return submitDecisions([id], 'approve', notes).then((outcomes) => {
         const failed = outcomes.find((outcome) => !outcome.ok);
         if (failed) throw new Error(failed.error ?? `Unable to approve ${id}.`);
+        return outcomes;
       });
     },
 
