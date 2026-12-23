@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Text } from '../components/Text';
 import { useVerifierStore } from '../Zustand/Store';
+import { isApiEnabled } from '../services/api';
 import {
   filterValidationHistory,
   paginate,
@@ -20,6 +21,13 @@ import './ValidationHistory.css';
 export default function ValidationHistory() {
   const navigate = useNavigate();
   const validationHistory = useVerifierStore((state) => state.validationHistory);
+  const historyStatus = useVerifierStore((state) => state.historyStatus);
+  const historyError = useVerifierStore((state) => state.historyError);
+  const loadHistory = useVerifierStore((state) => state.loadHistory);
+
+  useEffect(() => {
+    if (typeof loadHistory === 'function') void loadHistory();
+  }, [loadHistory]);
   const [statusFilter, setStatusFilter] = useState<ValidationHistoryStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [fromDate, setFromDate] = useState('');
@@ -96,6 +104,16 @@ export default function ValidationHistory() {
           <Text role="body" as="p" className="history-muted">Approval Rate</Text>
           <Text role="display" as="h2">{approvalRate}%</Text>
         </div>
+        {isApiEnabled() && (
+          <div className="flex items-center">
+            <span
+              className="history-chip px-2 py-1 rounded text-xs font-medium"
+              data-testid="history-source"
+            >
+              From API
+            </span>
+          </div>
+        )}
       </section>
 
       <section
@@ -190,7 +208,25 @@ export default function ValidationHistory() {
 
       {/* History Log */}
       <section className="history-table-card border rounded-lg shadow-sm">
-        {total === 0 ? (
+        {historyStatus === 'loading' || (historyStatus === 'idle' && total === 0) ? (
+          <div className="history-empty p-12 text-center" role="status">
+            <Text role="body" as="p">Loading validation history...</Text>
+          </div>
+        ) : historyStatus === 'error' ? (
+          <div className="history-empty p-12 text-center" role="alert">
+            <Text role="body" as="h3">Validation history could not be loaded</Text>
+            <Text role="body" as="p" className="mt-2">
+              {historyError || 'The history service is unavailable right now.'}
+            </Text>
+            <button
+              type="button"
+              onClick={() => void loadHistory({ force: true })}
+              className="history-export-btn mt-4"
+            >
+              Retry
+            </button>
+          </div>
+        ) : total === 0 ? (
           <div className="history-empty p-12 text-center">
             <Text role="body" as="h3">No History Found</Text>
             <Text role="body" as="p" className="mt-2">You haven't processed any validations yet.</Text>
