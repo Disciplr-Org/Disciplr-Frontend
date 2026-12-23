@@ -5,6 +5,7 @@ export {
   useOptionalT,
   isSupportedLocale,
   LOCALE_STORAGE_KEY,
+  resetCatalogLoadWarnings,
   type LocaleProviderProps,
   type TranslateFn,
 } from './LocaleContext';
@@ -17,6 +18,13 @@ export {
   type PartialMessageCatalog,
   type TranslationParams,
 } from './types';
-export { CATALOGS, translate, resetMissingKeyWarnings } from './translate';
+export {
+  CATALOGS,
+  loadCatalog,
+  translate,
+  resetMissingKeyWarnings,
+  resetCatalogLoaderCache,
+  type CatalogLoader,
+  type LoadedCatalogs,
+} from './translate';
 export { en } from './en';
-export { es } from './es';

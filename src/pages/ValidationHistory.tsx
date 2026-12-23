@@ -1,12 +1,23 @@
-import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Text } from '../components/Text';
+import {
+  SortableHeader,
+  SortLiveRegion,
+  formatSortAnnouncement,
+} from '../components/SortableHeader';
 import { useVerifierStore } from '../Zustand/Store';
 import {
   filterValidationHistory,
   paginate,
 } from '../utils/paginate';
 import type { ValidationHistoryStatusFilter } from '../utils/paginate';
+import {
+  HISTORY_SORT_KEYS,
+  sortHistory,
+  type HistorySortKey,
+  type TransactionSortDir,
+} from '../utils/sortTransactions';
 import { downloadCsv, toCsv } from '../utils/csv';
 import { StatusChip } from '../components/StatusChip';
 import { mapValidationStatusToChipStatus } from '../utils/verifierStatus';
@@ -17,8 +28,21 @@ import {
 } from '../utils/pageSizePref';
 import './ValidationHistory.css';
 
+function parseHistorySortKey(value: string | null): HistorySortKey {
+  return value && (HISTORY_SORT_KEYS as readonly string[]).includes(value)
+    ? (value as HistorySortKey)
+    : 'decidedAt';
+}
+
+function parseHistorySortDir(value: string | null): TransactionSortDir {
+  return value === 'asc' || value === 'desc' ? value : 'desc';
+}
+
 export default function ValidationHistory() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const sortKey = parseHistorySortKey(searchParams.get('sort'));
+  const sortDir = parseHistorySortDir(searchParams.get('dir'));
   const validationHistory = useVerifierStore((state) => state.validationHistory);
   const [statusFilter, setStatusFilter] = useState<ValidationHistoryStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -27,6 +51,7 @@ export default function ValidationHistory() {
   const [milestoneFilter, setMilestoneFilter] = useState('');
   const [pageSize, setPageSize] = useState(() => readValidationHistoryPageSize());
   const [page, setPage] = useState(1);
+  const [sortAnnouncement, setSortAnnouncement] = useState('');
 
   // Calculate the Approve/Reject Ratio
   const total = validationHistory.length;
@@ -37,9 +62,25 @@ export default function ValidationHistory() {
     () => filterValidationHistory(validationHistory, { status: statusFilter, query: searchQuery, from: fromDate || undefined, to: toDate || undefined, milestone: milestoneFilter || undefined }),
     [validationHistory, statusFilter, searchQuery, fromDate, toDate, milestoneFilter],
   );
+  const sortedHistory = useMemo(
+    () => sortHistory(filteredHistory, sortKey, sortDir),
+    [filteredHistory, sortKey, sortDir],
+  );
   const pagination = useMemo(
-    () => paginate(filteredHistory, page, pageSize),
-    [filteredHistory, page, pageSize]
+    () => paginate(sortedHistory, page, pageSize),
+    [sortedHistory, page, pageSize]
+  );
+
+  const handleSort = useCallback(
+    (key: HistorySortKey, nextDir: TransactionSortDir, label: string) => {
+      const next = new URLSearchParams(searchParams);
+      next.set('sort', key);
+      next.set('dir', nextDir);
+      setSearchParams(next, { replace: true });
+      setPage(1);
+      setSortAnnouncement(formatSortAnnouncement(label, nextDir));
+    },
+    [searchParams, setSearchParams],
   );
 
   const updateStatusFilter = (status: ValidationHistoryStatusFilter) => {
@@ -203,41 +244,98 @@ export default function ValidationHistory() {
             </Text>
           </div>
         ) : (
-          <div className="history-table flex flex-col">
-            {pagination.items.map((task) => (
-              <div 
-                key={task.id} 
-                className="history-row p-6 border-b last:border-b-0 transition flex flex-col md:flex-row gap-4 justify-between"
-              >
-                <div className="flex flex-col gap-2 md:w-1/3">
-                  <div className="flex items-center gap-3">
-                    <StatusChip
-                      status={mapValidationStatusToChipStatus(task.status)}
-                      className="uppercase"
-                      size="sm"
+          <>
+            <SortLiveRegion message={sortAnnouncement} />
+            <div className="history-table overflow-x-auto">
+              <table className="w-full border-collapse" style={{ minWidth: 720 }}>
+                <thead>
+                  <tr className="border-b text-left text-sm history-muted">
+                    <SortableHeader
+                      columnKey="decidedAt"
+                      label="Decision Date"
+                      announcementLabel="decision date"
+                      activeKey={sortKey}
+                      dir={sortDir}
+                      defaultDir="desc"
+                      onSort={handleSort}
                     />
-                    <Text role="body" as="span" className="history-muted text-sm">
-                      ID: {task.id}
-                    </Text>
-                  </div>
-                  <Text role="body" as="h3">{task.vaultName}</Text>
-                  <Text role="body" as="p" className="text-sm font-medium">{task.milestone}</Text>
-                  <span className="history-chip text-xs px-2 py-1 rounded font-mono max-w-full break-all">
-                    Owner: {task.owner}
-                  </span>
-                </div>
-
-                <div className="history-notes md:w-2/3 p-4 rounded border text-sm">
-                  <Text role="body" as="p" className="history-muted font-bold mb-1 text-xs uppercase">
-                    Verification Notes:
-                  </Text>
-                  <Text role="body" as="p" className="italic">
-                    "{task.notes || 'No notes provided during verification.'}"
-                  </Text>
-                </div>
-              </div>
-            ))}
-          </div>
+                    <SortableHeader
+                      columnKey="vaultName"
+                      label="Vault"
+                      announcementLabel="vault"
+                      activeKey={sortKey}
+                      dir={sortDir}
+                      defaultDir="asc"
+                      onSort={handleSort}
+                    />
+                    <SortableHeader
+                      columnKey="milestone"
+                      label="Milestone"
+                      announcementLabel="milestone"
+                      activeKey={sortKey}
+                      dir={sortDir}
+                      defaultDir="asc"
+                      onSort={handleSort}
+                    />
+                    <SortableHeader
+                      columnKey="status"
+                      label="Outcome"
+                      announcementLabel="outcome"
+                      activeKey={sortKey}
+                      dir={sortDir}
+                      defaultDir="asc"
+                      onSort={handleSort}
+                    />
+                    <th scope="col" style={{ padding: 8 }}>Notes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pagination.items.map((task) => (
+                    <tr
+                      key={task.id}
+                      className="history-row border-b last:border-b-0 transition align-top"
+                    >
+                      <td style={{ padding: '12px 8px', whiteSpace: 'nowrap' }}>
+                        <Text role="body" as="div" className="text-sm">
+                          {task.decidedAt ?? task.deadline}
+                        </Text>
+                        <Text role="body" as="span" className="history-muted text-xs">
+                          ID: {task.id}
+                        </Text>
+                      </td>
+                      <td style={{ padding: '12px 8px' }}>
+                        <Text role="body" as="div" className="font-semibold">
+                          {task.vaultName}
+                        </Text>
+                        <span className="history-chip text-xs px-2 py-1 rounded font-mono inline-block mt-1 break-all">
+                          Owner: {task.owner}
+                        </span>
+                      </td>
+                      <td style={{ padding: '12px 8px' }}>
+                        <Text role="body" as="span" className="text-sm font-medium">
+                          {task.milestone}
+                        </Text>
+                      </td>
+                      <td style={{ padding: '12px 8px' }}>
+                        <StatusChip
+                          status={mapValidationStatusToChipStatus(task.status)}
+                          className="uppercase"
+                          size="sm"
+                        />
+                      </td>
+                      <td style={{ padding: '12px 8px' }}>
+                        <div className="history-notes p-3 rounded border text-sm">
+                          <Text role="body" as="p" className="italic">
+                            "{task.notes || 'No notes provided during verification.'}"
+                          </Text>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 
