@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom' // Ensure search params are a
 import { useTheme } from '../context/ThemeContext'
 import { useOptionalWallet } from '../context/WalletContext'
 import { usePrefersReducedMotion } from '../utils/usePrefersReducedMotion'
-import { computeAnalyticsKpis } from '../utils/analyticsKpis'
+import { computeAnalyticsKpis, computeCapitalFlow } from '../utils/analyticsKpis'
 import { type Period, parsePeriod, serializePeriod } from '../utils/periodParam'
 import { dedupeByName } from '../utils/analyticsRange'
 import { useAnalyticsExport } from '../hooks/useAnalyticsExport'
@@ -60,6 +60,7 @@ export default function Analytics() {
   const [customTo, setCustomTo] = useState('')
   const [goalRate, setGoalRate] = useState('90')
   const [goalCapital, setGoalCapital] = useState('5000')
+  const [rangeAnchor] = useState(() => new Date())
   const isDemo = useOptionalWallet()?.isDemo ?? false
 
   const setPeriod = useCallback((p: Period) => {
@@ -91,10 +92,33 @@ export default function Analytics() {
     chartData,
     prevChartData,
     vaultStatusData,
+    activity,
     isLoading,
     error: analyticsError,
     retry: retryAnalytics,
   } = useAnalyticsData(period, dateRange, isDemo)
+
+  const capitalFlowRange = useMemo(() => {
+    if (dateRange.status === 'valid') return { from: dateRange.from, to: dateRange.to }
+    if (period === 'All') return null
+
+    const from = new Date(rangeAnchor)
+    from.setHours(0, 0, 0, 0)
+    if (period === '7d') from.setDate(from.getDate() - 6)
+    else if (period === '30d') from.setDate(from.getDate() - 29)
+    else if (period === '90d') {
+      from.setDate(1)
+      from.setMonth(from.getMonth() - 2)
+    } else {
+      from.setDate(1)
+      from.setMonth(from.getMonth() - 11)
+    }
+    return { from, to: rangeAnchor }
+  }, [dateRange, period, rangeAnchor])
+  const capitalFlow = useMemo(
+    () => computeCapitalFlow(activity, capitalFlowRange),
+    [activity, capitalFlowRange],
+  )
 
   const comparisonData = useMemo(
     () => dedupeByName(chartData).map((d, i) => ({
@@ -264,7 +288,12 @@ export default function Analytics() {
       <BehavioralInsightsSection chartData={chartData} seriesColors={seriesColors} />
 
       {/* ── SECTION 5: Capital Flow ── */}
-      <CapitalFlowSection seriesColors={seriesColors} />
+      <CapitalFlowSection
+        flow={capitalFlow}
+        seriesColors={seriesColors}
+        isLoading={isLoading}
+        hasError={Boolean(analyticsError)}
+      />
 
       {/* ── SECTION 6: Benchmarking ── */}
       <BenchmarkSection kpis={kpis} seriesColors={seriesColors} />
