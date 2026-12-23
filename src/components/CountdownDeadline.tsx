@@ -1,3 +1,5 @@
+import { useLocale, useT, type TranslateFn } from '../i18n/LocaleContext';
+import { translate } from '../i18n/translate';
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { Text } from './Text';
 import { formatDateTime } from '../utils/format';
@@ -14,7 +16,7 @@ export interface TimeRemainingResult {
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
-export function timeRemaining(deadline: string, now: Date | number = Date.now()): TimeRemainingResult {
+export function timeRemaining(deadline: string, now: Date | number = Date.now(), t: TranslateFn = (key, params) => translate('en', key, params), locale?: string): TimeRemainingResult {
   const deadlineDate = new Date(deadline);
   const deadlineMs = deadlineDate.getTime();
   const nowMs = typeof now === 'number' ? now : now.getTime();
@@ -22,19 +24,19 @@ export function timeRemaining(deadline: string, now: Date | number = Date.now())
   if (Number.isNaN(deadlineMs)) {
     return {
       tone: 'invalid',
-      label: 'Invalid deadline',
+      label: t('verifier.countdown.invalid'),
       msRemaining: 0,
-      absoluteLabel: 'Invalid deadline',
+      absoluteLabel: t('verifier.countdown.invalid'),
     };
   }
 
   const msRemaining = deadlineMs - nowMs;
-  const absoluteLabel = formatDateTime(deadlineDate);
+  const absoluteLabel = formatDateTime(deadlineDate, undefined, locale);
 
   if (msRemaining <= 0) {
     return {
       tone: 'expired',
-      label: 'Overdue',
+      label: t('verifier.countdown.overdue'),
       msRemaining,
       absoluteLabel,
     };
@@ -47,7 +49,7 @@ export function timeRemaining(deadline: string, now: Date | number = Date.now())
   if (days > 0) {
     return {
       tone: 'normal',
-      label: `${days}d ${hours}h remaining`,
+      label: t('verifier.countdown.days', { days, hours }),
       msRemaining,
       absoluteLabel,
     };
@@ -55,7 +57,7 @@ export function timeRemaining(deadline: string, now: Date | number = Date.now())
 
   return {
     tone: 'urgent',
-    label: hours > 0 ? `${hours}h ${minutes}m remaining` : `${minutes}m remaining`,
+    label: hours > 0 ? t('verifier.countdown.hours', { hours, minutes }) : t('verifier.countdown.minutes', { minutes }),
     msRemaining,
     absoluteLabel,
   };
@@ -76,8 +78,10 @@ export function CountdownDeadline({
   style,
   onExpire,
 }: CountdownDeadlineProps) {
+  const t = useT();
+  const { locale } = useLocale();
   const [now, setNow] = useState(() => Date.now());
-  const remaining = timeRemaining(deadline, now);
+  const remaining = timeRemaining(deadline, now, t, locale);
   const color = {
     normal: 'var(--muted)',
     urgent: 'var(--warning)',
@@ -104,7 +108,7 @@ export function CountdownDeadline({
     <Text
       role="caption"
       as="span"
-      aria-label={`Deadline ${remaining.absoluteLabel}. ${remaining.label}`}
+      aria-label={t('verifier.countdown.label', { date: remaining.absoluteLabel, remaining: remaining.label })}
       aria-live="off"
       data-tone={remaining.tone}
       title={remaining.absoluteLabel}

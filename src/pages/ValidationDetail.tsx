@@ -1,3 +1,6 @@
+import { formatVerifierAmount } from '../utils/verifierFormat';
+import { formatDate } from '../utils/format';
+import { useLocale, useT } from '../i18n/LocaleContext';
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Breadcrumb from '../components/Breadcrumb';
@@ -73,6 +76,8 @@ function useNotesDraft(taskId: string | undefined) {
 }
 
 export default function ValidationDetail() {
+  const t = useT();
+  const { locale } = useLocale();
   const { vaultId } = useParams<{ vaultId: string }>();
   const navigate = useNavigate();
   const now = useCurrentTime();
@@ -125,7 +130,7 @@ export default function ValidationDetail() {
     historyList.find(
       (t) => Boolean(t) && t.id === cleanVaultId && pendingDecisionIds.has(t.id),
     );
-  useDocumentTitle(task?.vaultName ? `${task.vaultName} · Validation` : '');
+  useDocumentTitle(task?.vaultName ? t('verifier.detail.documentTitle', { name: task.vaultName }) : '');
   const { notes, setNotes, clearDraft } = useNotesDraft(task?.id);
 
   // Deduplicate and sanitize criteria strings
@@ -146,10 +151,10 @@ export default function ValidationDetail() {
   if (!task || !task.id) {
     if (queueStatus === 'idle' || queueStatus === 'loading') {
       return (
-        <div className="flex flex-col gap-6 p-6" aria-label="Loading validation details">
-          <Skeleton height={32} width="40%" ariaLabel="Loading validation header" />
-          <Skeleton height={180} width="100%" ariaLabel="Loading validation summary" />
-          <Skeleton height={160} width="100%" ariaLabel="Loading validation evidence" />
+        <div className="flex flex-col gap-6 p-6" aria-label={t('verifier.detail.loading')}>
+          <Skeleton height={32} width="40%" ariaLabel={t('verifier.detail.loadingHeader')} />
+          <Skeleton height={180} width="100%" ariaLabel={t('verifier.detail.loadingSummary')} />
+          <Skeleton height={160} width="100%" ariaLabel={t('verifier.detail.loadingEvidence')} />
         </div>
       );
     }
@@ -166,7 +171,7 @@ export default function ValidationDetail() {
               border: '1px solid var(--danger, #ef4444)',
             }}
           >
-            <span>{queueError ?? 'Unable to load the verifier queue. Please try again.'}</span>
+            <span>{queueError ?? t('verifier.detail.queueError')}</span>
             <button
               type="button"
               onClick={() => {
@@ -179,7 +184,7 @@ export default function ValidationDetail() {
                 border: 'none',
               }}
             >
-              Retry
+              {t('verifier.detail.retry')}
             </button>
           </div>
           <button
@@ -187,7 +192,7 @@ export default function ValidationDetail() {
             className="px-6 py-2 rounded transition font-medium"
             style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
           >
-            Return to Queue
+            {t('verifier.detail.return')}
           </button>
         </div>
       );
@@ -195,16 +200,16 @@ export default function ValidationDetail() {
 
     return (
       <div className="p-12 text-center flex flex-col items-center gap-4">
-        <Text role="display" as="h2">Validation Not Found</Text>
+        <Text role="display" as="h2">{t('verifier.detail.notFound')}</Text>
         <Text role="body" as="p" style={{ color: 'var(--muted)' }}>
-          This validation task may have already been processed or doesn't exist.
+          {t('verifier.detail.missing')}
         </Text>
         <button
           onClick={() => navigate('/verifier/queue')}
           className="px-6 py-2 rounded transition font-medium"
           style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
         >
-          Return to Queue
+          {t('verifier.detail.return')}
         </button>
       </div>
     );
@@ -226,7 +231,7 @@ export default function ValidationDetail() {
 
   const handleOpenModal = (action: 'approve' | 'reject') => {
     if (action === 'approve' && !gateOpen) {
-      setActionError('Cannot initiate approval: milestone criteria gate is not open.');
+      setActionError(t('verifier.detail.gateClosed'));
       return;
     }
     setActionError(null);
@@ -242,14 +247,14 @@ export default function ValidationDetail() {
 
     // Invariant check: Approval requires criteria gate to be open
     if (decision === 'approve' && !gateOpen) {
-      setActionError('Validation gate failed: all criteria must be completed prior to approval.');
+      setActionError(t('verifier.detail.gateFailed'));
       setIsModalOpen(false);
       return;
     }
 
     // Invariant check: Rejection requires non-empty notes
     if (decision === 'reject' && !modalNotes.trim()) {
-      setActionError('Rejection reason is required.');
+      setActionError(t('verifier.detail.reasonRequired'));
       return;
     }
 
@@ -285,7 +290,7 @@ export default function ValidationDetail() {
             navigate('/verifier/queue');
           })
           .catch((err) => {
-            const message = err instanceof Error ? err.message : 'An error occurred while processing validation.';
+            const message = err instanceof Error ? err.message : t('verifier.detail.failed');
             logger.error('[ValidationDetail] Action execution failed:', err);
             setActionError(message);
           })
@@ -301,7 +306,7 @@ export default function ValidationDetail() {
         setIsSubmitting(false);
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'An error occurred while processing validation.';
+      const message = err instanceof Error ? err.message : t('verifier.detail.failed');
       logger.error('[ValidationDetail] Action execution failed:', err);
       setActionError(message);
       submitLockRef.current = false;
@@ -309,18 +314,18 @@ export default function ValidationDetail() {
     }
   };
 
-  const vaultName = task.vaultName || 'Unnamed Vault';
-  const owner = task.owner || 'Unknown Owner';
-  const amount = task.amount || '0 USDC';
-  const milestone = task.milestone || 'Untitled Milestone';
+  const vaultName = task.vaultName || t('verifier.detail.unnamed');
+  const owner = task.owner || t('verifier.detail.unknownOwner');
+  const amount = formatVerifierAmount(task.amount || '0 USDC', locale);
+  const milestone = task.milestone || t('verifier.detail.untitled');
 
   return (
     <div className="flex flex-col gap-6 p-6 relative">
       <header>
         <Breadcrumb
           segments={[
-            { label: 'Home', to: '/' },
-            { label: 'Verifier Queue', to: '/verifier/queue' },
+            { label: t('verifier.detail.home'), to: '/' },
+            { label: t('verifier.detail.queue'), to: '/verifier/queue' },
             { label: vaultName },
           ]}
           style={{ marginBottom: 'var(--spacing-4)' }}
@@ -330,13 +335,13 @@ export default function ValidationDetail() {
           className="mb-4 text-sm font-medium transition"
           style={{ color: 'var(--muted)' }}
         >
-          &larr; Back to Queue
+          {t('verifier.detail.back')}
         </button>
         <div className="flex flex-col md:flex-row md:justify-between md:items-end gap-4">
           <div>
-            <Text role="display" as="h1">Review Milestone</Text>
+            <Text role="display" as="h1">{t('verifier.detail.title')}</Text>
             <Text role="body" as="p" className="mt-1" style={{ color: 'var(--muted)' }}>
-              Task ID: {task.id}
+              {t('verifier.detail.taskId', { id: task.id })}
             </Text>
           </div>
           <div
@@ -346,7 +351,7 @@ export default function ValidationDetail() {
               color: safeRemaining <= 3 ? 'var(--danger)' : 'var(--success)',
             }}
           >
-            Deadline: {safeRemaining} days remaining
+            {t('verifier.detail.remaining', { count: safeRemaining })}
           </div>
         </div>
       </header>
@@ -365,9 +370,9 @@ export default function ValidationDetail() {
           <button
             onClick={() => setActionError(null)}
             className="ml-4 font-bold text-xs underline cursor-pointer"
-            aria-label="Dismiss error"
+            aria-label={t('verifier.detail.dismissLabel')}
           >
-            Dismiss
+            {t('verifier.detail.dismiss')}
           </button>
         </div>
       )}
@@ -375,37 +380,37 @@ export default function ValidationDetail() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 flex flex-col gap-6">
           <section className="p-6 border rounded-lg shadow-sm" style={{ background: 'var(--bg)', borderColor: 'var(--border)' }}>
-            <Text role="display" as="h2" className="mb-4">Vault Summary</Text>
+            <Text role="display" as="h2" className="mb-4">{t('verifier.detail.summary')}</Text>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Text role="body" as="p" className="text-sm" style={{ color: 'var(--muted)' }}>Vault Name</Text>
+                <Text role="body" as="p" className="text-sm" style={{ color: 'var(--muted)' }}>{t('verifier.detail.vaultName')}</Text>
                 <Text role="body" as="p" className="font-medium">{vaultName}</Text>
               </div>
               <div>
-                <Text role="body" as="p" className="text-sm" style={{ color: 'var(--muted)' }}>Owner Wallet</Text>
+                <Text role="body" as="p" className="text-sm" style={{ color: 'var(--muted)' }}>{t('verifier.detail.ownerWallet')}</Text>
                 <span className="text-xs px-2 py-1 rounded font-mono block w-max mt-1" style={{ background: 'var(--surface-raised)', color: 'var(--text)' }}>
                   {owner}
                 </span>
               </div>
               <div>
-                <Text role="body" as="p" className="text-sm" style={{ color: 'var(--muted)' }}>Amount at Stake</Text>
+                <Text role="body" as="p" className="text-sm" style={{ color: 'var(--muted)' }}>{t('verifier.detail.amount')}</Text>
                 <Text role="body" as="p" className="font-bold" style={{ color: 'var(--success)' }}>{amount}</Text>
               </div>
               <div>
-                <Text role="body" as="p" className="text-sm" style={{ color: 'var(--muted)' }}>Deadline Date</Text>
-                <Text role="body" as="p" className="font-medium">{task.deadline || 'No deadline set'}</Text>
+                <Text role="body" as="p" className="text-sm" style={{ color: 'var(--muted)' }}>{t('verifier.detail.deadline')}</Text>
+                <Text role="body" as="p" className="font-medium">{task.deadline ? formatDate(task.deadline, undefined, locale) : t('verifier.detail.noDeadline')}</Text>
               </div>
             </div>
           </section>
 
           <section className="p-6 border rounded-lg shadow-sm" style={{ background: 'var(--bg)', borderColor: 'var(--border)' }}>
-            <Text role="display" as="h2" className="mb-4">Milestone Evidence</Text>
+            <Text role="display" as="h2" className="mb-4">{t('verifier.detail.evidence')}</Text>
             <div className="p-4 border rounded mb-4" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
-              <Text role="body" as="p" className="font-bold">Target Milestone:</Text>
+              <Text role="body" as="p" className="font-bold">{t('verifier.detail.target')}</Text>
               <Text role="body" as="p" className="mt-1">{milestone}</Text>
             </div>
             
-            <Text role="body" as="p" className="font-bold mb-2">Submitted Proof:</Text>
+            <Text role="body" as="p" className="font-bold mb-2">{t('verifier.detail.proof')}</Text>
             {task.evidenceUrl && typeof task.evidenceUrl === 'string' && task.evidenceUrl.trim() ? (
               <div className="p-4 border rounded-lg" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
                 {(() => {
@@ -415,7 +420,7 @@ export default function ValidationDetail() {
                     github: 'GitHub',
                     figma: 'Figma',
                     ipfs: 'IPFS',
-                    other: 'Other'
+                    other: t('verifier.detail.other')
                   };
                   const brandColor = EVIDENCE_BADGE_COLORS[info.kind];
                   const colors = {
@@ -452,23 +457,23 @@ export default function ValidationDetail() {
                     background: 'var(--accent-transparent)',
                   }}
                 >
-                  &#128279; View Attached Evidence
+                  {t('verifier.detail.viewEvidence')}
                 </SafeLink>
               </div>
             ) : (
-              <Text role="body" as="p" className="italic" style={{ color: 'var(--muted)' }}>No evidence link provided.</Text>
+              <Text role="body" as="p" className="italic" style={{ color: 'var(--muted)' }}>{t('verifier.detail.noEvidence')}</Text>
             )}
           </section>
         </div>
 
         <div className="flex flex-col gap-4">
           <section className="p-6 border rounded-lg shadow-sm flex flex-col h-full" style={{ background: 'var(--bg)', borderColor: 'var(--border)' }}>
-            <Text role="display" as="h2" className="mb-4">Verification Actions</Text>
+            <Text role="display" as="h2" className="mb-4">{t('verifier.detail.actions')}</Text>
 
             {sanitizedCriteria.length > 0 && (
               <fieldset className="mb-6 flex flex-col gap-2">
                 <legend className="font-medium text-sm mb-2">
-                  <Text role="body" as="span">Milestone Criteria</Text>
+                  <Text role="body" as="span">{t('verifier.detail.criteria')}</Text>
                 </legend>
                 {sanitizedCriteria.map((criterion, idx) => (
                   <label
@@ -490,11 +495,11 @@ export default function ValidationDetail() {
             )}
             
             <label className="flex flex-col gap-2 mb-6 flex-grow">
-              <Text role="body" as="span" className="font-medium text-sm">Initial Verification Notes (Optional)</Text>
+              <Text role="body" as="span" className="font-medium text-sm">{t('verifier.detail.notes')}</Text>
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Start adding your review notes here..."
+                placeholder={t('verifier.detail.notesPlaceholder')}
                 className="w-full rounded p-3 text-sm h-32 outline-none resize-none"
                 style={{
                   border: '1px solid var(--border)',
@@ -517,7 +522,7 @@ export default function ValidationDetail() {
                   opacity: gateOpen && !isSubmitting ? 1 : 0.5,
                 }}
               >
-                {isSubmitting && confirmAction === 'approve' ? 'Approving…' : 'Approve Milestone'}
+                {isSubmitting && confirmAction === 'approve' ? t('verifier.detail.approving') : t('verifier.detail.approve')}
               </button>
               <button
                 onClick={() => handleOpenModal('reject')}
@@ -525,7 +530,7 @@ export default function ValidationDetail() {
                 className="w-full py-3 font-bold rounded transition disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ background: 'var(--danger)', color: 'var(--danger-fg)' }}
               >
-                {isSubmitting && confirmAction === 'reject' ? 'Rejecting…' : 'Reject Milestone'}
+                {isSubmitting && confirmAction === 'reject' ? t('verifier.detail.rejecting') : t('verifier.detail.reject')}
               </button>
             </div>
           </section>
