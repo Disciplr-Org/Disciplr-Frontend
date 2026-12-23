@@ -6,7 +6,7 @@ import { Pagination } from "../components/Pagination";
 import { listAllActivity, type VaultActivityRecord } from "../services/vaultService";
 import { formatDateTime, formatUsdc } from "../utils/format";
 import { useOnRecovered } from "../hooks/useOnRecovered";
-import { toCsv, downloadCsv } from "../utils/csv";
+import { exportTransactionsCsv } from "../utils/csv";
 import { getExplorerTxUrl } from "../utils/explorer";
 import { isValidTxHash } from "../utils/vaultState";
 import { truncateMiddle } from "../utils/truncate";
@@ -27,15 +27,6 @@ import {
 } from "../utils/transactionsQuery";
 
 type NetworkName = Parameters<typeof getExplorerTxUrl>[1] | string;
-
-type ActivityExtras = {
-  hash?: string;
-  fee?: string | number;
-  block?: string | number;
-  from?: string;
-  to?: string;
-  memo?: string;
-};
 
 const LABEL: Record<VaultActivityRecord["type"], string> = {
   create: "Vault created",
@@ -134,24 +125,8 @@ export default function Transactions() {
 
   const handleExport = () => {
     if (!rows || rows.length === 0) return;
-    const csvRows = rows.map((r: VaultActivityRecord) => ({
-      id: r.id,
-      timestamp: r.timestamp,
-      type: r.type,
-      label: LABEL[r.type] ?? r.type,
-      vault: r.vault,
-      amount: r.amount,
-      hash: (r as VaultActivityRecord & ActivityExtras).hash ?? "",
-      status: r.status,
-      fee: (r as VaultActivityRecord & ActivityExtras).fee ?? "",
-      block: (r as VaultActivityRecord & ActivityExtras).block ?? "",
-      from: (r as VaultActivityRecord & ActivityExtras).from ?? "",
-      to: (r as VaultActivityRecord & ActivityExtras).to ?? "",
-      memo: (r as VaultActivityRecord & ActivityExtras).memo ?? "",
-    }));
-    const csv = toCsv(csvRows, "transactions");
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    downloadCsv(csv, `transactions-${stamp}.csv`);
+    exportTransactionsCsv(rows, `transactions-${stamp}.csv`);
     setExportMessage(`Exported ${rows.length} transactions.`);
   };
 

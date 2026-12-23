@@ -14,6 +14,7 @@ import { computeTxTotals } from "../utils/txTotals";
 import { paginate } from "../utils/paginate";
 import { readValidationHistoryPageSize } from "../utils/pageSizePref";
 import { sortTransactions } from "../utils/sortTransactions";
+import { exportTransactionsCsv, buildVaultTransactionsFilename } from "../utils/csv";
 import type { Vault, VaultTransaction } from "../types/vault";
 import { InvalidIdView, NotFoundView } from "../components/vault/VaultStateViews";
 
@@ -56,6 +57,7 @@ export default function VaultTransactions() {
   const [error, setError] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
   const [pageSize] = useState(() => readValidationHistoryPageSize());
+  const [exportStatus, setExportStatus] = useState("");
 
   const isValidId = isValidVaultRouteId(id);
 
@@ -135,6 +137,17 @@ export default function VaultTransactions() {
     goToPage(1);
   };
 
+  const handleExportCsv = useCallback(() => {
+    if (sortedTransactions.length === 0) return;
+    const filename = buildVaultTransactionsFilename(vault?.id ?? id ?? "", new Date());
+    exportTransactionsCsv(sortedTransactions, filename, {
+      explorerUrl: (hash: string) => getExplorerTxUrl(hash, network) ?? "",
+    });
+    setExportStatus(
+      `Exported ${sortedTransactions.length} ${sortedTransactions.length === 1 ? "transaction" : "transactions"}`,
+    );
+  }, [sortedTransactions, vault?.id, id, network]);
+
   if (!isValidId) {
     return <InvalidIdView id={id ?? ""} />;
   }
@@ -203,23 +216,66 @@ export default function VaultTransactions() {
             </Text>
           </div>
 
-          <button
-            type="button"
-            onClick={handleToggleSort}
-            aria-label="Toggle sort order"
-            style={{
-              background: "transparent",
-              border: "1px solid var(--border)",
-              color: "var(--text)",
-              borderRadius: "var(--radius)",
-              padding: "0.4rem 0.8rem",
-              cursor: "pointer",
-              fontSize: 13,
-              fontWeight: 600,
-            }}
-          >
-            Sort: {sortOrder === "desc" ? "Newest first" : "Oldest first"}
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={sortedTransactions.length === 0}
+              title={
+                sortedTransactions.length === 0
+                  ? "No transactions to export"
+                  : "Export all filtered transactions as CSV"
+              }
+              aria-label="Export CSV"
+              style={{
+                background: "transparent",
+                border: "1px solid var(--border)",
+                color: "var(--text)",
+                borderRadius: "var(--radius)",
+                padding: "0.4rem 0.8rem",
+                cursor: sortedTransactions.length === 0 ? "not-allowed" : "pointer",
+                opacity: sortedTransactions.length === 0 ? 0.5 : 1,
+                fontSize: 13,
+                fontWeight: 600,
+              }}
+            >
+              Export CSV
+            </button>
+            {sortedTransactions.length === 0 && (
+              <Text role="caption" as="span" style={{ color: "var(--muted)", fontSize: 12 }}>
+                No transactions to export
+              </Text>
+            )}
+            <button
+              type="button"
+              onClick={handleToggleSort}
+              aria-label="Toggle sort order"
+              style={{
+                background: "transparent",
+                border: "1px solid var(--border)",
+                color: "var(--text)",
+                borderRadius: "var(--radius)",
+                padding: "0.4rem 0.8rem",
+                cursor: "pointer",
+                fontSize: 13,
+                fontWeight: 600,
+              }}
+            >
+              Sort: {sortOrder === "desc" ? "Newest first" : "Oldest first"}
+            </button>
+          </div>
+        </div>
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            marginTop: exportStatus ? "0.5rem" : 0,
+            color: "var(--muted)",
+            fontSize: 12,
+            minHeight: exportStatus ? undefined : 0,
+          }}
+        >
+          {exportStatus}
         </div>
       </div>
 

@@ -26,7 +26,11 @@ export type Transaction = {
 
 const TASK_HEADERS: string[] = ['ID', 'Status', 'Vault Name', 'Owner', 'Amount', 'Deadline', 'Milestone', 'Notes'];
 const TX_HEADERS: string[] = ['ID', 'Type', 'Vault', 'Amount (USDC)', 'Fee (USDC)', 'Status', 'Timestamp', 'Hash', 'Block', 'From', 'To', 'Memo'];
+const TX_EXPLORER_HEADER = 'Explorer URL';
 const ANALYTICS_HEADERS: string[] = ['Period', 'Success %', 'Failed %', 'Capital (USDC)', 'Milestones'];
+
+/** Number of decimal places used for transaction amount/fee cells. */
+export const TRANSACTION_AMOUNT_DECIMALS = 7;
 
 /** Safe placeholder for amount/fee cells that are not finite numbers after normalization. */
 export const NON_FINITE_NUMERIC_PLACEHOLDER = '';
@@ -96,15 +100,45 @@ function analyticsRowToRow(row: AnalyticsRow): string {
   return cells.map(escapeCell).join(',');
 }
 
-function txToRow(tx: Transaction): string {
-  const feeCell: string = tx.fee == null ? MISSING_VALUE_PLACEHOLDER : normalizeNumericCell(tx.fee);
+/**
+ * Formats a transaction amount/fee to a fixed number of decimals before
+ * passing it through {@link normalizeNumericCell}. Non-finite or unparseable
+ * input resolves to {@link NON_FINITE_NUMERIC_PLACEHOLDER}.
+ */
+function formatTransactionAmount(value: number | string): string {
+  const raw = typeof value === 'string' ? value.replace(/,/g, '').trim() : value;
+  if (raw === '' || raw == null) return NON_FINITE_NUMERIC_PLACEHOLDER;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return NON_FINITE_NUMERIC_PLACEHOLDER;
+  return normalizeNumericCell(n.toFixed(TRANSACTION_AMOUNT_DECIMALS));
+}
+
+/** Options for mapping a transaction into CSV cells. */
+export type TransactionCsvRowOptions = {
+  /** Optional builder that turns a transaction hash into an explorer URL. */
+  explorerUrl?: (hash: string) => string | null | undefined;
+};
+
+/**
+ * Maps a transaction-like object into the canonical transactions CSV cell
+ * array (already escaped). Amounts and fees keep 7-decimal precision and pass
+ * through {@link normalizeNumericCell}; missing fee/block use the em-dash
+ * placeholder.
+ */
+export function toTransactionCsvRow(
+  tx: Transaction,
+  options: TransactionCsvRowOptions = {},
+): string[] {
+  const feeCell: string =
+    tx.fee == null ? MISSING_VALUE_PLACEHOLDER : formatTransactionAmount(tx.fee);
   const blockCell: string = tx.block == null ? MISSING_VALUE_PLACEHOLDER : String(tx.block);
-  const timestampCell: string = tx.timestamp instanceof Date ? tx.timestamp.toISOString() : String(tx.timestamp);
+  const timestampCell: string =
+    tx.timestamp instanceof Date ? tx.timestamp.toISOString() : String(tx.timestamp);
   const cells: string[] = [
     tx.id,
     tx.type,
     tx.vault,
-    normalizeNumericCell(tx.amount),
+    formatTransactionAmount(tx.amount),
     feeCell,
     tx.status,
     timestampCell,
@@ -114,7 +148,62 @@ function txToRow(tx: Transaction): string {
     tx.to ?? '',
     tx.memo ?? '',
   ];
-  return cells.map(escapeCell).join(',');
+  if (options.explorerUrl) {
+    cells.push(options.explorerUrl(tx.hash) ?? '');
+  }
+  return cells.map(escapeCell);
+}
+
+function txToRow(tx: Transaction): string {
+  return toTransactionCsvRow(tx).join(',');
+}
+
+/**
+ * Restricts a filename segment (e.g. a vault ID) to `[A-Za-z0-9_-]`.
+ * Any other character is replaced with `-`, and leading/trailing separators
+ * are trimmed so the result can never escape the intended filename.
+ */
+export function sanitizeFilenameSegment(value: string): string {
+  const cleaned = String(value ?? '')
+    .replace(/[^A-Za-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned.length > 0 ? cleaned : 'unknown';
+}
+
+function formatDateStamp(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}${m}${d}`;
+}
+
+/**
+ * Builds the download filename for a vault's transaction export:
+ * `vault-<sanitised-id>-transactions-<YYYYMMDD>.csv`.
+ */
+export function buildVaultTransactionsFilename(vaultId: string, date: Date = new Date()): string {
+  return `vault-${sanitizeFilenameSegment(vaultId)}-transactions-${formatDateStamp(date)}.csv`;
+}
+
+/** Options for {@link exportTransactionsCsv}. */
+export type ExportTransactionsCsvOptions = TransactionCsvRowOptions;
+
+/**
+ * Builds the transactions CSV for the given rows and triggers a download.
+ * Returns the generated CSV string so callers can reuse or test it.
+ */
+export function exportTransactionsCsv(
+  rows: Transaction[],
+  filename: string,
+  options: ExportTransactionsCsvOptions = {},
+): string {
+  const headerRow = options.explorerUrl
+    ? [...TX_HEADERS, TX_EXPLORER_HEADER].join(',')
+    : TX_HEADERS.join(',');
+  const body = rows.map((tx) => toTransactionCsvRow(tx, options).join(','));
+  const csv = body.length === 0 ? headerRow : [headerRow, ...body].join('\r\n');
+  downloadCsv(csv, filename);
+  return csv;
 }
 
 export function toCsv(tasks: ValidationTask[]): string;

@@ -3,8 +3,17 @@ import { render, screen, waitFor, fireEvent, within } from '@testing-library/rea
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import VaultTransactions from '../VaultTransactions';
 import * as vaultService from '../../services/vaultService';
+import * as csvUtils from '../../utils/csv';
 import { DEFAULT_VALIDATION_HISTORY_PAGE_SIZE } from '../../utils/pageSizePref';
 import type { Vault, VaultTransaction } from '../../types/vault';
+
+vi.mock('../../utils/csv', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../utils/csv')>();
+  return {
+    ...actual,
+    downloadCsv: vi.fn(),
+  };
+});
 
 vi.mock('../../context/WalletContext', () => ({
   useWallet: () => ({
@@ -328,5 +337,129 @@ describe('VaultTransactions pagination', () => {
     expect(rows).toHaveLength(DEFAULT_VALIDATION_HISTORY_PAGE_SIZE);
     // Oldest-first after the toggle: tx-1 is now the first row.
     expect(rows[0]).toHaveAttribute('data-testid', 'vault-tx-tx-1');
+  });
+});
+
+describe('VaultTransactions CSV export', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  async function renderWithTransactions(
+    transactions: VaultTransaction[],
+    vault: Vault = mockVault,
+    path?: string
+  ) {
+    vi.spyOn(vaultService, 'getVault').mockResolvedValue(vault);
+    vi.spyOn(vaultService, 'getTransactions').mockResolvedValue(transactions);
+
+    renderVaultTransactions(vault.id, path);
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+        `${vault.name} Transactions`
+      );
+    });
+  }
+
+  it('exports every row across all pages with a single downloadCsv call', async () => {
+    const transactions = makeTransactions(25);
+    await renderWithTransactions(transactions);
+
+    // Only the first page is rendered.
+    expect(screen.getAllByTestId(/^vault-tx-/)).toHaveLength(
+      DEFAULT_VALIDATION_HISTORY_PAGE_SIZE
+    );
+
+    const getVaultSpy = vi.spyOn(vaultService, 'getVault');
+    const getTransactionsSpy = vi.spyOn(vaultService, 'getTransactions');
+    const fetchSpy = vi.fn();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }));
+
+      const downloadCsvMock = vi.mocked(csvUtils.downloadCsv);
+      expect(downloadCsvMock).toHaveBeenCalledTimes(1);
+
+      const [csv, filename] = downloadCsvMock.mock.calls[0];
+      expect(filename).toMatch(/^vault-1-transactions-\d{8}\.csv$/);
+
+      const lines = csv.trim().split('\n');
+      // Header + every transaction across all pages.
+      expect(lines).toHaveLength(transactions.length + 1);
+      for (const tx of transactions) {
+        expect(csv).toContain(tx.hash);
+      }
+
+      // Export must not trigger any network activity.
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(getVaultSpy).toHaveBeenCalledTimes(1);
+      expect(getTransactionsSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('sanitises the vault ID in the export filename', async () => {
+    const hostileVault: Vault = { ...mockVault, id: '../x', name: 'Hostile Vault' };
+    await renderWithTransactions(mockTransactions, hostileVault, '/vaults/../x/transactions');
+
+    fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }));
+
+    const downloadCsvMock = vi.mocked(csvUtils.downloadCsv);
+    expect(downloadCsvMock).toHaveBeenCalledTimes(1);
+
+    const [, filename] = downloadCsvMock.mock.calls[0];
+    expect(filename).toMatch(/^vault-x-transactions-\d{8}\.csv$/);
+    expect(filename).not.toContain('/');
+    expect(filename).not.toContain('..');
+  });
+
+  it('disables the export button with an explanation when there are no transactions', async () => {
+    await renderWithTransactions([]);
+
+    const exportButton = screen.getByRole('button', { name: /Export CSV/i });
+    expect(exportButton).toBeDisabled();
+
+    const explanation = screen.getByText(/no transactions to export/i);
+    expect(explanation).toBeInTheDocument();
+    expect(exportButton).toHaveAttribute('aria-describedby', explanation.id);
+
+    fireEvent.click(exportButton);
+    expect(vi.mocked(csvUtils.downloadCsv)).not.toHaveBeenCalled();
+  });
+
+  it('escapes a memo starting with "=" in the exported CSV', async () => {
+    const formulaTx: VaultTransaction = {
+      id: 'tx-formula',
+      type: 'create',
+      hash: '0x44444444444444444444444444444444',
+      timestamp: '2026-05-01T10:00:00.000Z',
+      amount: 1.5,
+      memo: '=SUM(A1:A2)',
+    };
+    await renderWithTransactions([formulaTx]);
+
+    fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }));
+
+    const downloadCsvMock = vi.mocked(csvUtils.downloadCsv);
+    expect(downloadCsvMock).toHaveBeenCalledTimes(1);
+
+    const [csv] = downloadCsvMock.mock.calls[0];
+    expect(csv).toContain("'=SUM(A1:A2)");
+    expect(csv).not.toMatch(/(^|,)=SUM\(/);
+  });
+
+  it('announces the exported row count in a polite live region', async () => {
+    await renderWithTransactions(mockTransactions);
+
+    fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }));
+
+    const status = await screen.findByText('Exported 3 transactions');
+    expect(status).toBeInTheDocument();
+    expect(status).toHaveAttribute('aria-live', 'polite');
   });
 });
