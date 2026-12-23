@@ -77,6 +77,12 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         output: {
           manualChunks(id) {
+            // Keep Vite's dynamic-import preload helper in the entry chunk.
+            // If Rollup groups it with a lazy vendor chunk (jsPDF), the entry
+            // statically imports that whole chunk and the lazy load is lost.
+            if (id.includes('vite/preload-helper')) {
+              return 'vite-preload-helper';
+            }
             return resolveVendorChunk(id);
           },
         },
