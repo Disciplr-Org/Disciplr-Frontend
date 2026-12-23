@@ -7,7 +7,9 @@ import { computeAnalyticsKpis } from '../utils/analyticsKpis'
 import { type Period, parsePeriod, serializePeriod } from '../utils/periodParam'
 import { dedupeByName } from '../utils/analyticsRange'
 import { useAnalyticsExport } from '../hooks/useAnalyticsExport'
+import { useServerExport } from '../hooks/useServerExport'
 import { useAnalyticsData } from '../hooks/useAnalyticsData'
+import { isApiEnabled } from '../services/api'
 
 import { buildAnalyticsSeriesColors, getAnalyticsChartTokens } from './analyticsTheme'
 import type { ChartLegendEntry } from '../components/ChartLegend'
@@ -62,7 +64,9 @@ export default function Analytics() {
   const [customTo, setCustomTo] = useState('')
   const [goalRate, setGoalRate] = useState('90')
   const [goalCapital, setGoalCapital] = useState('5000')
-  const isDemo = useOptionalWallet()?.isDemo ?? false
+  const wallet = useOptionalWallet()
+  const isDemo = wallet?.isDemo ?? false
+  const walletAddress = wallet?.address ?? null
 
   const setPeriod = useCallback((p: Period) => {
     setPeriodInternal(p)
@@ -203,6 +207,7 @@ export default function Analytics() {
     customFrom,
     customTo,
   })
+  const serverExport = useServerExport(walletAddress, !isDemo && isApiEnabled())
 
   return (
     <div className="analytics-page">
@@ -248,6 +253,12 @@ export default function Analytics() {
           csvDisabled={chartData.length === 0}
           isExportLoading={isExportLoading}
           exportError={exportError}
+          onServerExport={serverExport.startExport}
+          onCancelServerExport={serverExport.cancelExport}
+          serverExportDisabled={!walletAddress || isDemo || !isApiEnabled() || serverExport.isRunning}
+          serverExportPhase={serverExport.phase}
+          serverExportProgress={serverExport.progress}
+          serverExportMessage={serverExport.message}
         />
       </div>
 

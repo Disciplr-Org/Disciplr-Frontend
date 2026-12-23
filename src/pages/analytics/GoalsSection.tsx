@@ -36,6 +36,10 @@ export function GoalsSection({
   const capitalGoal = useMemo(() => parseGoalInput(goalCapital, CAPITAL_GOAL_BOUNDS), [goalCapital])
   const rateGoalMet = rateGoal.value !== null && kpis.averageSuccessRate >= rateGoal.value
   const capitalGoalMet = capitalGoal.value !== null && kpis.totalCapital >= capitalGoal.value
+  const rateProgress = safePercent(kpis.averageSuccessRate, 100)
+  const capitalScale = Math.max(capitalGoal.value ?? 5000, kpis.totalCapital)
+  const capitalProgress = safePercent(kpis.totalCapital, capitalScale)
+  const capitalMarker = safePercent(capitalGoal.value ?? 5000, capitalScale)
 
   const quickTips = [
     { icon: <BarChart2 size={14} color={seriesColors.success} />, text: t('analytics.goals.tip.outperform') },
@@ -85,7 +89,12 @@ export function GoalsSection({
                 <div
                   className="disciplr-progress-bar progress-bar an-bg-success"
                   data-testid="goal-rate-progress"
-                  style={{ width: `${safePercent(kpis.averageSuccessRate, 100)}%` }}
+                  role="progressbar"
+                  aria-label="Success rate progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(rateProgress)}
+                  style={{ width: `${rateProgress}%` }}
                 />
                 {rateGoal.value !== null && (
                   <div
@@ -96,11 +105,20 @@ export function GoalsSection({
                 )}
               </div>
               <div
+                id="goal-rate-status"
                 className={`goal-hint ${
-                  kpis.averageSuccessRate >= Number(goalRate) ? 'an-text-success' : 'an-text-muted'
+                  rateGoal.error
+                    ? 'an-text-failed'
+                    : rateGoalMet
+                      ? 'an-text-success'
+                      : 'an-text-muted'
                 }`}
               >
-                {kpis.averageSuccessRate >= (rateGoal.value ?? 90)
+                {rateGoal.error
+                  ? rateGoal.error
+                  : rateGoalMet
+                    ? '✓ Goal achieved!'
+                    : `${((rateGoal.value ?? 0) - kpis.averageSuccessRate).toFixed(1)}% to go`}
                   ? t('analytics.goals.achieved')
                   : t('analytics.goals.toGo', {
                       value: formatPercent(
@@ -143,29 +161,37 @@ export function GoalsSection({
               <div className="progress-track progress-track--goal">
                 <div
                   className="disciplr-progress-bar progress-bar an-bg-success"
-                  style={{
-                    width: `${Math.min(
-                      (kpis.totalCapital / Math.max(capitalGoal.value ?? 5000, kpis.totalCapital)) * 100,
-                      100,
-                    )}%`,
-                  }}
+                  data-testid="goal-capital-progress"
+                  role="progressbar"
+                  aria-label="Capital goal progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(capitalProgress)}
+                  style={{ width: `${capitalProgress}%` }}
                 />
-                <div
-                  className="goal-marker an-bg-comparison"
-                  style={{
-                    left: `${Math.min(
-                      ((capitalGoal.value ?? 5000) / Math.max(capitalGoal.value ?? 5000, kpis.totalCapital)) * 100,
-                      100,
-                    )}%`,
-                  }}
-                />
+                {capitalGoal.value !== null && (
+                  <div
+                    data-testid="goal-capital-marker"
+                    className="goal-marker an-bg-comparison"
+                    style={{ left: `${capitalMarker}%` }}
+                  />
+                )}
               </div>
               <div
+                id="goal-capital-status"
                 className={`goal-hint ${
-                  kpis.totalCapital >= Number(goalCapital) ? 'an-text-success' : 'an-text-muted'
+                  capitalGoal.error
+                    ? 'an-text-failed'
+                    : capitalGoalMet
+                      ? 'an-text-success'
+                      : 'an-text-muted'
                 }`}
               >
-                {kpis.totalCapital >= (capitalGoal.value ?? 5000)
+                {capitalGoal.error
+                  ? capitalGoal.error
+                  : capitalGoalMet
+                    ? '✓ Goal achieved!'
+                    : `$${formatUsdc((capitalGoal.value ?? 0) - kpis.totalCapital)} to go`}
                   ? t('analytics.goals.achieved')
                   : t('analytics.goals.toGo', {
                       value: `$${formatUsdc(

@@ -97,6 +97,11 @@ export const es: PartialMessageCatalog = {
   'dashboard.yourVaults.unverifiedCount':
     '{count} bóveda no se pudo verificar y no se muestra.|{count} bóvedas no se pudieron verificar y no se muestran.',
   'dashboard.recentActivity.title': 'Actividad Reciente',
+  'dashboard.activity.created': 'Bóveda creada',
+  'dashboard.activity.validated': 'Hito validado',
+  'dashboard.activity.released': 'Fondos liberados',
+  'dashboard.activity.redirected': 'Fondos redirigidos',
+  'dashboard.activity.other': 'Actividad de la bóveda',
   'dashboard.successRate.title': 'Tasa de Éxito',
   'dashboard.successRate.lastSixMonths': 'Últimos 6 meses',
 
@@ -130,6 +135,258 @@ export const es: PartialMessageCatalog = {
   'vaults.empty.message': 'No se encontraron bóvedas que coincidan con tus filtros.',
   'vaults.empty.cta': 'Crear una nueva bóveda',
   'vaults.paginationAria': 'Paginación de bóvedas',
+
+  // Create Vault — sections
+  'createVault.sections.amountLabel': 'Monto (USDC)',
+  'createVault.sections.amountExceedsBalance':
+    'El monto supera tu saldo disponible de USDC ({balance}).',
+  'createVault.sections.deadlineLabel': 'Fecha límite (fecha ISO)',
+  'createVault.sections.successAddressLabel':
+    'Destino de éxito (dirección Stellar)',
+  'createVault.sections.failureAddressLabel':
+    'Destino de fallo (dirección Stellar)',
+  'createVault.sections.verifierAddressLabel': 'Dirección del verificador',
+  'createVault.sections.milestonesHeading': 'Hitos',
+  'createVault.sections.milestonesDescription':
+    'Agrega cada punto de entrega con criterios de validación claros.',
+  'createVault.sections.milestoneLegend': 'Hito {index}',
+  'createVault.sections.milestoneTitleLabel': 'Título del hito {index}',
+  'createVault.sections.milestoneTitlePlaceholder': 'Diseño aprobado',
+  'createVault.sections.milestoneCriteriaLabel': 'Criterios del hito {index}',
+  'createVault.sections.milestoneCriteriaPlaceholder':
+    'Aprobación firmada por el verificador',
+  'createVault.sections.moveUp': 'Subir',
+  'createVault.sections.moveDown': 'Bajar',
+  'createVault.sections.remove': 'Eliminar',
+  'createVault.sections.removeMilestoneAria': 'Eliminar hito {index}',
+  'createVault.sections.addMilestone': 'Agregar hito',
+
+  // Create Vault — review
+  'createVault.review.incompleteTitle': 'Detalles de la bóveda incompletos',
+  'createVault.review.incompleteBody':
+    'Faltan detalles requeridos de la bóveda. Vuelve atrás y completa el formulario.',
+  'createVault.review.title': 'Revisar detalles de la bóveda',
+  'createVault.review.description':
+    'Confirma los detalles de la bóveda antes de crearla. Esta acción es irreversible una vez enviada.',
+  'createVault.review.vaultName': 'Nombre de la bóveda',
+  'createVault.review.amount': 'Monto (USDC)',
+  'createVault.review.deadline': 'Fecha límite',
+  'createVault.review.successDestination':
+    'Destino de éxito (si tienes éxito, los fondos van a …)',
+  'createVault.review.failureDestination':
+    'Destino de fallo (si fallas, los fondos van a …)',
+  'createVault.review.verifierAddress': 'Dirección del verificador',
+  'createVault.review.milestones': 'Hitos',
+  'createVault.review.serverRejected':
+    'La creación de la bóveda fue rechazada. Revisa los mensajes del servidor y edita los detalles antes de intentarlo de nuevo.',
+  'createVault.review.matchingVaultsAria': 'Bóvedas coincidentes',
+  'createVault.review.offlineNotice':
+    'Actualmente estás sin conexión. Las acciones están deshabilitadas hasta que te reconectes.',
+  'createVault.review.unavailableNotice':
+    'El servicio de Disciplr no está disponible actualmente. Las acciones están deshabilitadas.',
+  'createVault.review.backToEdit': 'Volver a editar',
+  'createVault.review.checking': 'Comprobando...',
+  'createVault.review.submitting': 'Enviando...',
+  'createVault.review.tryAgain': 'Intentar de nuevo',
+  'createVault.review.statusUnknown': 'Estado desconocido',
+  'createVault.review.confirmVault': 'Confirmar Bóveda',
+  'createVault.review.checkAgain': 'Comprobar de nuevo',
+  'createVault.review.field.verifier': 'Verificador',
+  'createVault.review.field.amount': 'Monto',
+  'createVault.review.field.deadline': 'Fecha límite',
+  'createVault.review.field.successDestination': 'Destino de éxito',
+  'createVault.review.field.failureDestination': 'Destino de fallo',
+  'createVault.review.field.milestone': 'Hito',
+
+  // Create Vault — evidence upload
+  'createVault.evidence.defaultLabel': 'URL de evidencia',
+  'createVault.evidence.invalidUrl':
+    'Ingresa una URL de evidencia segura que comience con http:// o https://.',
+  'createVault.evidence.hint':
+    'Adjunta un enlace público http o https a la evidencia del hito.',
+  'createVault.evidence.linkAccepted': 'Enlace de evidencia aceptado: {url}',
+  'createVault.evidence.dropZoneAria':
+    'Suelta el archivo de evidencia aquí o haz clic para explorar',
+  'createVault.evidence.dropToAttach': 'Suelta el archivo para adjuntarlo',
+  'createVault.evidence.fileAttached': 'Archivo adjunto: {name}',
+  'createVault.evidence.dragAndDropPrefix': 'Arrastra y suelta un archivo aquí, o',
+  'createVault.evidence.browse': 'explora',
+  'createVault.evidence.acceptedTypes': 'Tipos aceptados: {types}',
+  'createVault.evidence.maxSize': 'Tamaño máximo: {size} MB',
+  'createVault.evidence.removeFile': 'Eliminar archivo',
+  'createVault.evidence.attachEvidence': 'Adjuntar evidencia',
+  'createVault.evidence.error.invalidType':
+    'Tipo de archivo no aceptado. Tipos permitidos: {types}.',
+  'createVault.evidence.error.tooLarge':
+    'El archivo es demasiado grande ({fileMb} MB). El tamaño máximo permitido es {limitMb} MB.',
+  'createVault.evidence.error.signatureMismatch':
+    'El contenido del archivo no coincide con su tipo',
+  'createVault.evidence.error.multipleFiles':
+    'Solo se puede adjuntar un archivo a la vez.',
+
+  // Create Vault — validation codes
+  'createVault.validation.name.required': 'Ingresa un nombre para la bóveda.',
+  'createVault.validation.name.controlCharacters':
+    'El nombre de la bóveda no puede contener caracteres de control.',
+  'createVault.validation.name.length':
+    'El nombre de la bóveda debe tener entre {min} y {max} caracteres.',
+  'createVault.validation.amount.invalid':
+    'Ingresa un monto positivo de USDC con hasta 7 decimales.',
+  'createVault.validation.deadline.inPast': 'Elige una fecha límite futura.',
+  'createVault.validation.address.invalid':
+    'Ingresa una clave pública de Stellar válida que comience con G o C.',
+  'createVault.validation.address.contractNotSupported':
+    'Ingresa una dirección de cuenta Stellar (comienza con G). Las direcciones de contrato aún no son compatibles.',
+  'createVault.validation.failureAddress.sameAsSuccess':
+    'El destino de fallo debe ser diferente al destino de éxito.',
+  'createVault.validation.verifier.required':
+    'Ingresa una dirección de verificador.',
+  'createVault.validation.verifier.isCreator':
+    'El verificador no puedes ser tú.',
+  'createVault.validation.verifier.sameAsSuccess':
+    'El verificador debe ser diferente al destino de éxito.',
+  'createVault.validation.verifier.sameAsFailure':
+    'El verificador debe ser diferente al destino de fallo.',
+  'createVault.validation.milestones.required': 'Agrega al menos un hito.',
+  'createVault.validation.milestone.title.required':
+    'Ingresa un título para el hito.',
+  'createVault.validation.milestone.title.unique':
+    'Los títulos de los hitos deben ser únicos.',
+  'createVault.validation.milestone.title.tooLong':
+    'El título del hito debe tener {max} caracteres o menos.',
+  'createVault.validation.milestone.criteria.required':
+    'Ingresa los criterios del hito.',
+  'createVault.validation.milestone.criteria.tooLong':
+    'Los criterios del hito deben tener {max} caracteres o menos.',
+
+  // Help Center & Help Article
+  'help.eyebrow': 'Centro de ayuda',
+  'help.title': 'Resuelve tus dudas rápidamente',
+  'help.subtitle':
+    'Explora guías y documentación técnica sobre configuración de bóvedas, solución de problemas de billeteras, flujos de verificación y mecánica de contratos inteligentes.',
+  'help.search.placeholder': 'Buscar artículos de ayuda',
+  'help.search.ariaLabel': 'Buscar artículos de ayuda',
+  'help.search.submit': 'Buscar',
+  'help.categories.heading': 'Explorar por categoría',
+  'help.categories.openSearch': 'Ver resultados de búsqueda',
+  'help.category.vaults': 'Bóvedas',
+  'help.category.vaults.description':
+    'Crea, gestiona y supervisa la actividad de tus bóvedas.',
+  'help.category.wallets': 'Billeteras',
+  'help.category.wallets.description':
+    'Comprende los errores de red y la configuración de billeteras.',
+  'help.category.verifier': 'Verificador',
+  'help.category.verifier.description':
+    'Revisa validaciones pendientes y aprobaciones.',
+  'help.featured.heading': 'Artículos destacados',
+  'help.openArticle': 'Abrir artículo',
+  'help.openArticleArrow': 'Abrir artículo →',
+  'help.search.resultsCount':
+    '{count} resultado para “{query}”|{count} resultados para “{query}”',
+  'help.search.backHome': 'Volver al inicio del Centro de ayuda',
+  'help.search.emptyTitle':
+    'No se encontraron artículos que coincidan con “{query}”',
+  'help.search.emptyBody':
+    'No pudimos encontrar artículos con todos tus términos de búsqueda. Revisa tu ortografía o explora una de estas categorías populares:',
+  'help.support.heading': '¿Aún necesitas ayuda?',
+  'help.support.liveChat.title': 'Chat en vivo',
+  'help.support.liveChat.detail':
+    'El soporte por chat en vivo no está disponible actualmente. Contáctanos por correo o Discord.',
+  'help.support.liveChat.status': 'No disponible',
+  'help.support.email.title': 'Correo electrónico',
+  'help.support.community.title': 'Foro comunitario',
+  'help.support.community.detail':
+    'Únete al Discord de Disciplr y habla sobre configuración o solución de problemas.',
+  'help.article.breadcrumbAria': 'Ruta de navegación',
+  'help.article.updated': 'Actualizado {date}',
+  'help.article.tocHeading': 'En esta página',
+  'help.article.englishOnly': 'Este artículo solo está disponible en inglés.',
+  'help.article.dismissNote': 'Cerrar aviso',
+  'help.article.helpfulQuestion': '¿Te resultó útil este artículo?',
+  'help.article.helpfulYes': 'Sí',
+  'help.article.helpfulNo': 'No',
+  'help.article.feedbackThanks': '¡Gracias por tus comentarios!',
+  'help.article.relatedHeading': 'Artículos relacionados',
+  'help.article.backToHelp': '← Volver al Centro de ayuda',
+
+  // Not Found page
+  'notFound.title': 'Página no encontrada',
+  'notFound.body':
+    'La página que buscas no existe o ha sido movida. Volvamos a encaminarte.',
+  'notFound.didYouMean': 'Quizás quisiste decir',
+  'notFound.suggestedPagesAria': 'Páginas sugeridas',
+  'notFound.goHome': 'Ir al inicio',
+  'notFound.goBack': 'Volver',
+  'notFound.popularPages': 'Páginas populares',
+  'notFound.route.verifierQueue': 'Validaciones pendientes',
+  'notFound.route.verifierHistory': 'Historial de validaciones',
+  'notFound.route.helpSearch': 'Búsqueda de ayuda',
+  'notFound.route.notifications': 'Notificaciones',
+  'notFound.route.notificationSettings': 'Configuración de notificaciones',
+
+  // Privacy
+  'nav.privacy': 'Privacidad',
+  'privacy.title': 'Privacidad y datos',
+  'privacy.subtitle': 'Descarga tus datos o elimina tu cuenta de Disciplr.',
+  'privacy.download.title': 'Descargar mis datos',
+  'privacy.download.body': 'Obtén una copia de tus datos de bóvedas de Disciplr como archivo JSON.',
+  'privacy.download.action': 'Descargar mis datos',
+  'privacy.download.loading': 'Preparando exportación...',
+  'privacy.download.success': 'Se descargó tu exportación de datos.',
+  'privacy.download.error': 'No se pudieron descargar tus datos. Inténtalo de nuevo.',
+  'privacy.delete.title': 'Eliminar mi cuenta',
+  'privacy.delete.body': 'Esto elimina permanentemente los datos de tu cuenta de Disciplr. Los datos locales de la cartera en este dispositivo también se borrarán.',
+  'privacy.delete.confirmLabel': 'Escribe {address} para confirmar',
+  'privacy.delete.confirmPlaceholder': 'Dirección de cartera truncada',
+  'privacy.delete.action': 'Eliminar mi cuenta',
+  'privacy.delete.loading': 'Eliminando cuenta...',
+  'privacy.delete.success': 'Tu cuenta fue eliminada y se borraron los datos locales.',
+  'privacy.delete.error': 'No se pudo eliminar tu cuenta. Inténtalo de nuevo.',
+  'privacy.clearLocal.title': 'Borrar solo datos locales',
+  'privacy.clearLocal.body': 'Elimina borradores, notificaciones, notas, plantillas y recientes asociados a la cartera solo en este navegador.',
+  'privacy.clearLocal.action': 'Borrar datos locales',
+  'privacy.clearLocal.success': 'Se borraron los datos locales de la cartera.',
+  'privacy.rateLimited': 'Demasiadas solicitudes. Inténtalo de nuevo en {seconds}s.',
+  'privacy.noWallet': 'Conecta una cartera para gestionar tus datos de privacidad.',
+
+  // Docs page
+  'docs.title': 'Documentación',
+  'docs.intro':
+    'Disciplr convierte un compromiso en una bóveda: bloquea USDC vinculados a hitos, deja que un verificador confirme el progreso y los fondos se liberan a tu destino de éxito o se redirigen a un destino de fallo que elegiste de antemano.',
+  'docs.howItWorks.title': 'Cómo funciona',
+  'docs.howItWorks.connect':
+    '<b>Conecta</b> una billetera Freighter en la testnet de Stellar o elige la <i>cuenta demo</i> integrada (no necesitas billetera).',
+  'docs.howItWorks.create':
+    '<b>Crea una bóveda</b> en <createLink>Crear Bóveda</createLink>: monto, fecha límite, hitos y las direcciones de destino de éxito y de fallo.',
+  'docs.howItWorks.validate':
+    '<b>Valida los hitos</b> desde la página de la bóveda. Cuando todos los hitos están validados, la bóveda se completa y los fondos se liberan a la dirección de éxito.',
+  'docs.howItWorks.cancel':
+    '<b>Cancela o incumple</b> el compromiso y los fondos se redirigen a la dirección de fallo.',
+  'docs.pages.title': 'Páginas',
+  'docs.pages.dashboard':
+    '<dashboardLink>Panel</dashboardLink>: totales, próximas fechas límite, bóvedas en riesgo y actividad reciente.',
+  'docs.pages.vaults':
+    '<vaultsLink>Bóvedas</vaultsLink>: todas las bóvedas con filtros por estado. Abre una para ver sus hitos, cronología y acciones.',
+  'docs.pages.transactions':
+    '<transactionsLink>Transacciones</transactionsLink>: eventos de creación, validación, liberación y redirección.',
+  'docs.pages.verifier':
+    '<verifierLink>Verificador</verifierLink>: cola e historial para quienes validan los hitos de otras personas.',
+  'docs.pages.analytics':
+    '<analyticsLink>Analíticas</analyticsLink>: gráficos de todas las bóvedas. <helpLink>Ayuda</helpLink>: preguntas frecuentes y búsqueda.',
+  'docs.api.title': 'API',
+  'docs.api.body':
+    'La aplicación se comunica con la API pública de Disciplr ({envVar}). Explórala en {apiUrl} o descarga la <specLink>especificación OpenAPI</specLink>.',
+  'docs.runLocally.title': 'Ejecutar en local',
+  'docs.runLocally.offline':
+    'Sin {envVar}, la aplicación funciona sin conexión con datos de ejemplo incluidos.',
+  'docs.demo.title': 'Limitaciones de la demo',
+  'docs.demo.body':
+    'Este despliegue es una demo en testnet. La API simula la liquidación de las bóvedas (no se mueven fondos reales) y la cuenta demo te convierte en tu propio verificador para que puedas recorrer todo el flujo por tu cuenta.',
+  'docs.copy.api': 'Copiar comandos de ejemplo de la API',
+  'docs.copy.setup': 'Copiar comando de configuración',
+  'docs.copy.copied': 'Copiado',
+  'docs.copy.failed':
+    'No se pudo copiar. Selecciona el texto y cópialo manualmente.',
 
   // Analytics page
   'analytics.title': 'Analíticas',
