@@ -13,6 +13,7 @@ import { formatDate, formatUsdc } from "../utils/format";
 import { withTimeout, ConnectTimeoutError } from "../utils/withTimeout";
 import { logger } from "../utils/logger";
 import { useConnectivityStore } from "./connectivity";
+import { addBreadcrumb, normaliseApiEndpoint } from "../utils/breadcrumbs";
 
 export const getRawApiBase = (): string | null => {
   const raw = (import.meta.env?.VITE_API as string | undefined)?.trim();
@@ -465,11 +466,23 @@ export function classifyCreateError(err: unknown): "rejected" | "unknown" {
   return "unknown";
 }
 
+/**
+ * Records an API failure breadcrumb (#1806): endpoint pattern, status and
+ * attempt count only - never the full URL, ids or response body.
+ */
+function recordApiFailureBreadcrumb(path: string, status: number, attempts: number): void {
+  const endpoint = normaliseApiEndpoint(path);
+  addBreadcrumb({
+    kind: "api",
+    message: `api ${status === 0 ? "network-error" : status} ${endpoint}`,
+    detail: { status, endpoint, attempts },
+  });
+}
+
 async function request<T>(
   path: string,
   init?: RequestInit & { timeoutMs?: number },
-): Promise<T> {
-  const baseUrl = getRawApiBase();
+): Promise<T> {  const baseUrl = getRawApiBase();
   if (!baseUrl) throw new ApiError("API not configured", 0);
   const { timeoutMs, ...fetchInit } = init ?? {};
   let res: Response;
@@ -489,6 +502,7 @@ async function request<T>(
     if (isAbortError(err, fetchInit.signal ?? undefined)) {
       throw err;
     }
+    recordApiFailureBreadcrumb(path, 0, err instanceof ApiError ? err.attempts : 1);
     useConnectivityStore.getState().reportApiFailure(0);
     if (err instanceof ApiError) {
       throw err;
@@ -503,6 +517,7 @@ async function request<T>(
     if (res.status >= 500) {
       useConnectivityStore.getState().reportApiFailure(res.status);
     }
+    recordApiFailureBreadcrumb(path, res.status, attempts);
     const serverError = typeof body.error === "string" ? body.error : undefined;
     const details = Array.isArray(body.details)
       ? body.details.filter((detail): detail is string => typeof detail === "string")
