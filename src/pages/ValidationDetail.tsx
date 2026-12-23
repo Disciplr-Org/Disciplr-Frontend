@@ -7,8 +7,10 @@ import { useOptionalWallet } from '../context/WalletContext';
 import { useApprovalStatus } from '../hooks/useApprovalStatus';
 import { AddressDisplay } from '../components/AddressDisplay';
 import { ConfirmationModal } from '../components/ConfirmationModal';
+import { NotesField } from '../components/NotesField';
 import { SafeLink } from '../components/SafeLink';
 import { Skeleton } from '../components/Skeleton';
+import { MAX_BATCH_NOTES_LENGTH } from '../utils/batchNotes';
 import { isCriteriaGateOpen } from '../utils/criteriaGate';
 import { classifyEvidenceUrl, EVIDENCE_BADGE_COLORS } from '../utils/evidenceKind';
 import { clearNotesDraft, readNotesDraft, writeNotesDraft } from '../utils/notesDraft';
@@ -596,40 +598,52 @@ export default function ValidationDetail() {
               </fieldset>
             )}
             
-            <label className="flex flex-col gap-2 mb-6 flex-grow">
-              <Text role="body" as="span" className="font-medium text-sm">Initial Verification Notes (Optional)</Text>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Start adding your review notes here..."
-                className="w-full rounded p-3 text-sm h-32 outline-none resize-none"
-                style={{
-                  border: '1px solid var(--border)',
-                  background: 'var(--bg)',
-                  color: 'var(--text)',
-                }}
-              />
-            </label>
+            <NotesField
+              id="validation-detail-notes"
+              containerClassName="flex flex-col gap-2 mb-6 flex-grow"
+              label={
+                <Text role="body" as="span" className="font-medium text-sm">
+                  Initial Verification Notes (Optional)
+                </Text>
+              }
+              value={notes}
+              onChange={setNotes}
+              placeholder="Start adding your review notes here..."
+              textareaClassName="w-full rounded p-3 text-sm h-32 outline-none resize-none"
+              textareaStyle={{
+                border: '1px solid var(--border)',
+                background: 'var(--bg)',
+                color: 'var(--text)',
+              }}
+            />
 
             <div className="flex flex-col gap-3 mt-auto">
               <button
                 onClick={() => handleOpenModal('approve')}
-                disabled={!gateOpen || isSubmitting || approveLocked}
-                aria-disabled={!gateOpen || isSubmitting || approveLocked}
+                disabled={!gateOpen || isSubmitting || approveLocked || notes.trim().length > MAX_BATCH_NOTES_LENGTH}
+                aria-disabled={!gateOpen || isSubmitting || approveLocked || notes.trim().length > MAX_BATCH_NOTES_LENGTH}
                 className="w-full py-3 font-bold rounded transition disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{
-                  background: gateOpen ? 'var(--success)' : 'var(--surface-raised)',
+                  background:
+                    gateOpen && !approveLocked && notes.trim().length <= MAX_BATCH_NOTES_LENGTH
+                      ? 'var(--success)'
+                      : 'var(--muted)',
                   color: gateOpen ? 'var(--success-fg)' : 'var(--muted)',
-                  background: gateOpen && !approveLocked ? 'var(--success)' : 'var(--muted)',
-                  cursor: gateOpen && !isSubmitting && !approveLocked ? 'pointer' : 'not-allowed',
-                  opacity: gateOpen && !isSubmitting && !approveLocked ? 1 : 0.5,
+                  cursor:
+                    gateOpen && !isSubmitting && !approveLocked && notes.trim().length <= MAX_BATCH_NOTES_LENGTH
+                      ? 'pointer'
+                      : 'not-allowed',
+                  opacity:
+                    gateOpen && !isSubmitting && !approveLocked && notes.trim().length <= MAX_BATCH_NOTES_LENGTH
+                      ? 1
+                      : 0.5,
                 }}
               >
                 {isSubmitting && confirmAction === 'approve' ? 'Approving…' : 'Approve Milestone'}
               </button>
               <button
                 onClick={() => handleOpenModal('reject')}
-                disabled={isSubmitting}
+                disabled={isSubmitting || notes.trim().length > MAX_BATCH_NOTES_LENGTH}
                 className="w-full py-3 font-bold rounded transition disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ background: 'var(--danger)', color: 'var(--danger-fg)' }}
               >

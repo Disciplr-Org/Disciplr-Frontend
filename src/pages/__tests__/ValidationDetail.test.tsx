@@ -1157,5 +1157,40 @@ describe('ValidationDetail Page', () => {
       fireEvent.click(within(alert).getByRole('button', { name: /retry/i }));
       expect(mockLoadQueue).toHaveBeenCalledWith({ force: true });
     });
+
+    it('shows warning at 1800 chars, error and disabled submit at 2001 chars, and announces crossing 2000 once', () => {
+      mockStore({
+        pendingValidations: mockPendingValidations,
+        approveValidation: mockApproveValidation,
+        rejectValidation: mockRejectValidation,
+      });
+
+      render(
+        <MemoryRouter initialEntries={['/verifier/v-101']}>
+          <ValidationDetail />
+        </MemoryRouter>
+      );
+
+      const textarea = screen.getByLabelText(/Initial Verification Notes/i);
+      const counter = screen.getByTestId('notes-char-counter');
+      const live = screen.getByTestId('notes-limit-live');
+
+      expect(textarea).toHaveAttribute('aria-describedby', expect.stringContaining(counter.id));
+      expect(counter).toHaveTextContent('0 / 2000');
+      expect(counter).toHaveAttribute('data-state', 'normal');
+
+      fireEvent.change(textarea, { target: { value: 'a'.repeat(1800) } });
+      expect(counter).toHaveTextContent('1800 / 2000');
+      expect(counter).toHaveAttribute('data-state', 'warning');
+      expect(screen.getByRole('button', { name: /Approve Milestone/i })).not.toBeDisabled();
+      expect(live).toHaveTextContent('');
+
+      fireEvent.change(textarea, { target: { value: 'a'.repeat(2001) } });
+      expect(counter).toHaveTextContent('2001 / 2000');
+      expect(counter).toHaveAttribute('data-state', 'error');
+      expect(screen.getByRole('button', { name: /Approve Milestone/i })).toBeDisabled();
+      expect(screen.getByRole('button', { name: /Reject Milestone/i })).toBeDisabled();
+      expect(live).toHaveTextContent('Notes exceed the 2000 character limit.');
+    });
   });
 });
