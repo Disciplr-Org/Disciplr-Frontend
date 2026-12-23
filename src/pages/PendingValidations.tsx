@@ -68,7 +68,11 @@ export default function PendingValidations() {
   const batchReject = useVerifierStore((state) => state.batchReject);
   const loadQueue = useVerifierStore((state) => state.loadQueue);
   const flushDecisions = useVerifierStore((state) => state.flushDecisions);
+  const bulkProgress = useVerifierStore((state) => state.bulkProgress);
   const now = useCurrentTime();
+
+  // Build a human-readable summary once a bulk submission finishes.
+  const [batchSummary, setBatchSummary] = useState<string | null>(null);
 
   // Flush any decision still in its undo window when the tab goes away.
   useEffect(() => {
@@ -76,8 +80,6 @@ export default function PendingValidations() {
     window.addEventListener('pagehide', flush);
     return () => window.removeEventListener('pagehide', flush);
   }, [flushDecisions]);
-
-  const isQueueLoading = queueStatus === 'idle' || queueStatus === 'loading';
 
   useEffect(() => {
     void loadQueue();
@@ -111,6 +113,8 @@ export default function PendingValidations() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const isQueueLoading = queueStatus === 'idle' || queueStatus === 'loading';
   const selectAllRef = useRef<HTMLInputElement>(null);
   const submitLockRef = useRef(false);
 
@@ -245,18 +249,25 @@ export default function PendingValidations() {
           return (result as Promise<ValidationDecisionOutcome[]>)
             .then((outcomes) => {
               const failures = outcomes.filter((outcome) => !outcome.ok);
+              const successes = outcomes.filter((outcome) => outcome.ok);
               if (failures.length === 0) {
+                setBatchSummary(
+                  `${successes.length} ${decision === 'approve' ? 'approved' : 'rejected'}`,
+                );
                 setSelectedIds([]);
                 return true;
               }
+              setBatchSummary(
+                `${successes.length} ${decision === 'approve' ? 'approved' : 'rejected'}, ${failures.length} failed`,
+              );
               setActionError(
                 failures
                   .map((outcome) => `Failed to ${decision} ${outcome.id}: ${outcome.error ?? 'unknown error'}`)
                   .join('; '),
               );
-              setSelectedIds((prev) => [
-                ...new Set([...prev, ...failures.map((outcome) => outcome.id)]),
-              ]);
+              // Keep exactly the failing rows selected so the user can retry
+              // them; succeeded rows are deselected.
+              setSelectedIds(failures.map((outcome) => outcome.id));
               return false;
             })
             .catch((err) => {
@@ -420,7 +431,7 @@ export default function PendingValidations() {
             className="px-3 py-1.5 rounded text-sm font-medium transition cursor-pointer"
             style={{
               background: 'var(--danger, #ef4444)',
-              color: 'white',
+              color: 'var(--danger-fg)',
               border: 'none',
             }}
           >
@@ -561,6 +572,9 @@ export default function PendingValidations() {
         onApprove={(notes) => handleConfirm('approve', notes)}
         onReject={(notes) => handleConfirm('reject', notes)}
         isSubmitting={isSubmitting}
+        disabled={isSubmitting}
+        progress={bulkProgress}
+        summary={batchSummary}
         error={actionError}
       />
     </div>

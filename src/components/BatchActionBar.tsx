@@ -20,6 +20,10 @@ export interface BatchActionBarProps {
   isSubmitting?: boolean;
   /** Error surfaced by the parent (store/batch failures). */
   error?: string | null;
+  /** Chunk progress during a bulk submission, e.g. { done: 1, total: 3 }. */
+  progress?: { done: number; total: number } | null;
+  /** Post-submission summary, e.g. "18 approved, 2 failed". */
+  summary?: string | null;
 }
 
 /**
@@ -37,6 +41,8 @@ export function BatchActionBar({
   disabled = false,
   isSubmitting = false,
   error = null,
+  progress = null,
+  summary = null,
 }: BatchActionBarProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [pendingDecision, setPendingDecision] = useState<BatchDecision>('approve');
@@ -81,6 +87,13 @@ export function BatchActionBar({
     [onApprove, onReject],
   );
 
+  const progressLabel =
+    progress && progress.total > 1
+      ? `Submitting ${progress.done}/${progress.total}`
+      : null;
+
+  const submitLabel = progressLabel ?? (isSubmitting ? 'Processing…' : 'Approve Selected');
+
   return (
     <>
       {/* Sticky batch action bar */}
@@ -90,9 +103,22 @@ export function BatchActionBar({
         className="sticky bottom-4 mx-auto w-full max-w-2xl rounded-lg border px-4 py-3 shadow-lg flex items-center justify-between gap-4"
         style={{ background: 'var(--bg)', borderColor: 'var(--border)' }}
       >
-        <Text role="body" as="span" className="text-sm" style={{ color: 'var(--muted)' }}>
-          {selectedCount} selected
-        </Text>
+        <div className="flex flex-col gap-0.5">
+          <Text role="body" as="span" className="text-sm" style={{ color: 'var(--muted)' }}>
+            {selectedCount} selected
+          </Text>
+          {summary && (
+            <Text
+              role="body"
+              as="span"
+              data-testid="batch-summary"
+              className="text-xs font-medium"
+              style={{ color: 'var(--text)' }}
+            >
+              {summary}
+            </Text>
+          )}
+        </div>
         <div className="flex gap-3">
           <button
             onClick={() => openBatch('reject')}
@@ -105,10 +131,11 @@ export function BatchActionBar({
           <button
             onClick={() => openBatch('approve')}
             disabled={actionsDisabled}
+            aria-label="Approve Selected"
             className="px-4 py-2 text-sm font-bold rounded transition disabled:opacity-40 disabled:cursor-not-allowed"
             style={{ background: 'var(--success)', color: 'var(--success-fg)' }}
           >
-            {isSubmitting ? 'Processing…' : 'Approve Selected'}
+            {submitLabel}
           </button>
         </div>
       </div>
