@@ -358,8 +358,6 @@ export default function ValidationHistory() {
                       <td style={{ padding: '12px 8px' }}>
                         <StatusChip
                           status={mapValidationStatusToChipStatus(task.status)}
-                          label={t(`verifier.status.${task.status}`)}
-                          tooltip={t(`verifier.status.${task.status}Description`)}
                           className="uppercase"
                           size="sm"
                         />

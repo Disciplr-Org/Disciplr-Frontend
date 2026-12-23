@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { LocaleProvider, useLocale } from '../../i18n/LocaleContext';
 import { es } from '../../i18n/es';
 import { en } from '../../i18n/en';
+import { translate } from '../../i18n/translate';
 import PendingValidations from '../PendingValidations';
 
 function LanguageSwitch() {
@@ -16,7 +17,7 @@ function LanguageSwitch() {
 const { verifierState } = vi.hoisted(() => ({ verifierState: {
   pendingValidations: [{
     id: 'locale-task', vaultName: 'Alpha', owner: 'GOWNER',
-    amount: '10,000.0000001 USDC', deadline: '2030-06-15',
+    amount: '10,000.0000001 USDC', deadline: '2030-06-15T12:00:00Z',
     status: 'pending', milestone: 'M1', criteria: [],
   }],
   validationHistory: [], pendingDecisions: {}, queueStatus: 'ready', queueError: null,
@@ -43,9 +44,9 @@ describe('Spanish verifier queue', () => {
     expect(screen.getByText('1 tarea seleccionada')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: es['verifier.batch.approve'] }));
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText('Esta acción afectará a 1 validación.')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: es['verifier.confirmation.confirmApprove'] })).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: es['verifier.confirmation.cancel'] }));
+    expect(within(dialog).getByText(translate('es', 'common.affectedValidations', { count: 1 }, { en, es }))).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: translate('es', 'common.confirmDecision', { decision: es['common.approve'] }, { en, es }) })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: es['common.cancel'] }));
     await user.click(screen.getByRole('button', { name: 'English' }));
     expect(screen.getByRole('heading', { name: en['verifier.queue.title'] })).toBeInTheDocument();
     expect(screen.getByText('10,000.0000001 USDC')).toBeInTheDocument();

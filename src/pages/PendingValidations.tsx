@@ -22,6 +22,7 @@ import {
 import { daysRemaining } from '../utils/dashboard';
 import { downloadCsv, toCsv } from '../utils/csv';
 import { useCurrentTime } from '../hooks/useCurrentTime';
+import { useApprovalStatus } from '../hooks/useApprovalStatus';
 import { MAX_BATCH_NOTES_LENGTH } from '../utils/batchNotes';
 
 /**
@@ -515,9 +516,10 @@ export default function PendingValidations() {
                       />
                     </td>
                     <td className="p-4">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <Text role="body" as="p" className="font-semibold" style={{ color: 'var(--text)' }}>{task.vaultName}</Text>
-                        <StatusChip status="pending_validation" label={t('verifier.status.pending')} tooltip={t('verifier.status.pendingDescription')} size="sm" />
+                        <StatusChip status="pending_validation" size="sm" />
+                        <ApprovalStatusChip vaultId={task.vaultId} milestoneId={task.milestoneId} />
                       </div>
                       <Text role="body" as="p" className="text-sm mt-1" style={{ color: 'var(--muted)' }}>{task.milestone}</Text>
                     </td>
@@ -566,6 +568,27 @@ export default function PendingValidations() {
         error={actionError}
       />
     </div>
+  );
+}
+
+function ApprovalStatusChip({
+  vaultId,
+  milestoneId,
+}: {
+  vaultId?: string;
+  milestoneId?: string;
+}) {
+  const t = useT();
+  const { status } = useApprovalStatus(vaultId, milestoneId);
+  if (!status || status.approvalThreshold <= 1) return null;
+  return (
+    <span
+      data-testid="approval-status-chip"
+      className="text-xs px-2 py-1 rounded font-medium"
+      style={{ background: 'var(--accent-transparent)', color: 'var(--accent)' }}
+    >
+      {t('verifier.detail.approvalCount', { approved: status.approvedCount, required: status.approvalThreshold })}
+    </span>
   );
 }
 

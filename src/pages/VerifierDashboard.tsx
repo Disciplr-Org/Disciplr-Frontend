@@ -178,9 +178,7 @@ export default function VerifierDashboard() {
                 <div>
                   <div className="flex items-center gap-2 mb-1">
                     <Text role="body" as="h3">{task.vaultName}</Text>
-                    <StatusChip status={mapValidationStatusToChipStatus(task.status)}
-                          label={t(`verifier.status.${task.status}`)}
-                          tooltip={t(`verifier.status.${task.status}Description`)} size="sm" />
+                    <StatusChip status={mapValidationStatusToChipStatus(task.status)} size="sm" />
                   </div>
                   <Text role="body" as="p" className="text-sm" style={{ color: 'var(--muted)' }}>
                     {t('verifier.dashboard.milestone')} {task.milestone}

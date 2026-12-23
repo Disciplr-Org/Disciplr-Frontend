@@ -1,9 +1,9 @@
-import { useT } from '../i18n/LocaleContext';
 import { useState, useEffect } from 'react';
 import { Modal } from './Modal';
 import { X, AlertTriangle, CheckCircle, XCircle, ExternalLink } from 'lucide-react';
 import { Text } from './Text';
 import { SafeLink } from './SafeLink';
+import { useT } from '../i18n';
 
 interface ConfirmationModalProps {
   isOpen: boolean;
@@ -85,13 +85,13 @@ export function ConfirmationModal({
         {/* Header */}
         <div className="px-6 py-4 border-b border-[var(--border)] flex justify-between items-center bg-[var(--surface)]">
           <Text role="title" as="h2" id="modal-title" className="text-[var(--text)]">
-            {simpleConfirm ? simpleConfirm.title : t('verifier.confirmation.title')}
+            {simpleConfirm ? simpleConfirm.title : t('common.confirmValidation')}
           </Text>
           <button
             onClick={onClose}
             disabled={isSubmitting}
             className="p-2 text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--hover)] transition-colors rounded-full disabled:opacity-50 disabled:cursor-not-allowed"
-            aria-label={t('verifier.confirmation.close')}
+            aria-label={t('common.closeModal')}
           >
             <X size={20} />
           </button>
@@ -120,14 +120,14 @@ export function ConfirmationModal({
                   className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)]"
                 >
                   <Text role="body" as="p" className="text-[var(--muted)]">
-                    {t('verifier.confirmation.affected', { count: affectedCount })}
+                    {t('common.affectedValidations', { count: affectedCount })}
                   </Text>
                 </div>
               )}
 
               <div className="flex flex-col gap-3">
                 <Text role="body" as="span" className="font-semibold text-[var(--muted)]">
-                  {t('verifier.confirmation.decision')}
+                  {t('common.finalDecision')}
                 </Text>
                 <div className="grid grid-cols-2 gap-4">
                   <button
@@ -140,7 +140,7 @@ export function ConfirmationModal({
                     }`}
                   >
                     <CheckCircle size={18} />
-                    <span className="font-medium">{t('verifier.confirmation.approve')}</span>
+                    <span className="font-medium">{t('common.approve')}</span>
                   </button>
                   <button
                     onClick={() => setDecision('reject')}
@@ -152,7 +152,7 @@ export function ConfirmationModal({
                     }`}
                   >
                     <XCircle size={18} />
-                    <span className="font-medium">{t('verifier.confirmation.reject')}</span>
+                    <span className="font-medium">{t('common.reject')}</span>
                   </button>
                 </div>
               </div>
@@ -177,12 +177,14 @@ export function ConfirmationModal({
                   <AlertTriangle className="flex-shrink-0" size={20} />
                   <div>
                     <Text role="caption" as="p" className="font-bold mb-1">
-                      {decision === 'approve' ? t('verifier.confirmation.irreversible') : t('verifier.confirmation.notification')}
+                      {decision === 'approve'
+                        ? t('common.irreversibleAction')
+                        : t('common.actionNotification')}
                     </Text>
                     <Text role="caption" as="p">
                       {decision === 'approve'
-                        ? t('verifier.confirmation.approvalWarning')
-                        : t('verifier.confirmation.rejectionWarning')}
+                        ? t('common.approvalWarning')
+                        : t('common.rejectionWarning')}
                     </Text>
                   </div>
                 </div>
@@ -191,14 +193,14 @@ export function ConfirmationModal({
               {evidenceUrl && (
                 <div className="flex flex-col gap-2">
                   <Text role="body" as="span" className="font-semibold text-[var(--muted)] text-sm">
-                    {t('verifier.confirmation.evidence')}
+                    {t('common.reviewEvidence')}
                   </Text>
                   <SafeLink
                     href={evidenceUrl}
                     className="flex items-center gap-2 text-sm text-[var(--accent)] hover:underline w-fit"
                   >
                     <ExternalLink size={14} />
-                    {t('verifier.confirmation.viewProof')}
+                    {t('common.viewSubmittedProof')}
                   </SafeLink>
                 </div>
               )}
@@ -206,7 +208,7 @@ export function ConfirmationModal({
               <div className="flex flex-col gap-2">
                 <label htmlFor="modal-notes">
                   <Text role="body" as="span" className="font-semibold text-[var(--muted)] text-sm">
-                    {t('verifier.confirmation.notes')} {decision === 'reject' && <span className="text-[var(--danger)]">*</span>}
+                    {t('common.verificationNotes')} {decision === 'reject' && <span className="text-[var(--danger)]">*</span>}
                   </Text>
                 </label>
                 <textarea
@@ -215,13 +217,15 @@ export function ConfirmationModal({
                   onChange={(e) => setNotes(e.target.value)}
                   disabled={isSubmitting}
                   placeholder={
-                    decision === 'reject' ? t('verifier.confirmation.rejectPlaceholder') : t('verifier.confirmation.approvePlaceholder')
+                    decision === 'reject'
+                      ? t('common.rejectionReasonRequiredPlaceholder')
+                      : t('common.optionalCommentsPlaceholder')
                   }
                   className="w-full min-h-[100px] p-3 rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text)] focus:ring-[length:var(--focus-ring-width)] focus:ring-[var(--focus-ring-color)] focus:ring-offset-[length:var(--focus-ring-offset)] focus:border-transparent outline-none transition-all text-sm"
                 />
                 {decision === 'reject' && !notes.trim() && (
                   <Text role="caption" as="span" className="text-[var(--danger-text)]">
-                    {t('verifier.confirmation.required')}
+                    {t('common.notesRequiredForRejection')}
                   </Text>
                 )}
               </div>
@@ -236,7 +240,7 @@ export function ConfirmationModal({
             disabled={isSubmitting}
             className="px-4 py-2 text-sm font-medium text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--hover)] rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {t('verifier.confirmation.cancel')}
+            {t('common.cancel')}
           </button>
           <button
             onClick={simpleConfirm ? () => onConfirm('approve', '') : handleConfirm}
@@ -253,10 +257,14 @@ export function ConfirmationModal({
             }
           >
             {isSubmitting
-              ? t('verifier.confirmation.submitting')
+              ? t('common.submitting')
               : simpleConfirm
-              ? (simpleConfirm.confirmLabel || t('verifier.confirmation.confirm'))
-              : t(decision === 'approve' ? 'verifier.confirmation.confirmApprove' : decision === 'reject' ? 'verifier.confirmation.confirmReject' : 'verifier.confirmation.confirm')}
+              ? (simpleConfirm.confirmLabel || t('common.confirm'))
+              : decision
+              ? t('common.confirmDecision', {
+                  decision: t(decision === 'approve' ? 'common.approve' : 'common.reject'),
+                })
+              : t('common.confirm')}
           </button>
         </div>
       </Modal>
