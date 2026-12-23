@@ -11,34 +11,47 @@ export function KpiGrid({
   kpis: KpiMetrics
   seriesColors: AnalyticsSeriesColors
 }) {
+  const deltaCaption = (
+    delta: number,
+    formatted: string,
+    neutral: string,
+  ): string => {
+    if (Number.isNaN(delta)) return formatted
+    if (delta === 0) return neutral
+    return `${delta > 0 ? '+' : ''}${formatted} vs prev`
+  }
+
   const stats = [
     {
       label: 'Total Capital Locked',
       value: formatCurrency(kpis.totalCapital),
-      sub:
-        kpis.capitalDelta !== 0
-          ? `${kpis.capitalDelta > 0 ? '+' : ''}${formatCurrency(kpis.capitalDelta)} vs prev`
-          : 'USDC',
+      sub: deltaCaption(
+        kpis.capitalDelta,
+        formatCurrency(kpis.capitalDelta),
+        'USDC',
+      ),
       icon: <Target size={17} color={seriesColors.success} />,
       up: kpis.capitalTrend,
     },
     {
       label: 'Success Rate',
       value: formatPercentage(kpis.averageSuccessRate),
-      sub:
-        kpis.successDelta !== 0
-          ? `${kpis.successDelta > 0 ? '+' : ''}${formatPercentage(kpis.successDelta, 1)} vs prev`
-          : 'Average',
+      sub: deltaCaption(
+        kpis.successDelta,
+        formatPercentage(kpis.successDelta, 1),
+        'Average',
+      ),
       icon: <CheckCircle size={17} color={seriesColors.success} />,
       up: kpis.successTrend,
     },
     {
       label: 'Total Milestones',
       value: `${kpis.totalMilestones}`,
-      sub:
-        kpis.milestoneDelta !== 0
-          ? `${kpis.milestoneDelta > 0 ? '+' : ''}${kpis.milestoneDelta} vs prev`
-          : 'All time',
+      sub: deltaCaption(
+        kpis.milestoneDelta,
+        `${kpis.milestoneDelta}`,
+        'All time',
+      ),
       icon: <Award size={17} color={seriesColors.success} />,
       up: kpis.milestoneTrend,
     },
@@ -56,7 +69,11 @@ export function KpiGrid({
             </div>
             <div className="kpi-value">{stat.value}</div>
             <div className={`kpi-delta ${stat.up ? 'an-text-success' : 'an-text-failed'}`}>
-              {stat.up ? <ArrowUpRight size={11} /> : <ArrowDownRight size={11} />}
+              {stat.up ? (
+                <ArrowUpRight size={11} aria-hidden="true" focusable="false" />
+              ) : (
+                <ArrowDownRight size={11} aria-hidden="true" focusable="false" />
+              )}
               {stat.sub}
             </div>
           </Card>
