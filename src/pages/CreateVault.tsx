@@ -3,22 +3,25 @@ import { useNavigate, Link } from "react-router-dom";
 import { Text } from "../components/Text";
 import { Field } from "../components/Field";
 import { exceedsBalance, validateCreateVault } from "../utils/vaultValidation";
+import { EvidenceUpload } from "../components/EvidenceUpload";
 import { CreateVaultReview } from "../components/CreateVaultReview";
 import { Modal } from "../components/Modal";
-import { Basics } from "../components/createVault/Basics";
-import { Destinations } from "../components/createVault/Destinations";
-import { Verifier } from "../components/createVault/Verifier";
-import { Milestones } from "../components/createVault/Milestones";
-import { DraftBanner } from "../components/createVault/DraftBanner";
+import {
+  AmountDeadlineSection,
+  DestinationsSection,
+  MilestonesSection,
+  VerifierSection,
+} from "../components/CreateVaultSections";
 import { useCreateVaultForm } from "../hooks/useCreateVaultForm";
 import { useCreateVaultSubmit } from "../hooks/useCreateVaultSubmit";
+import { isApiEnabled } from "../services/api";
+import { useValidationMessage } from "../hooks/useValidationMessage";
 import { useWallet } from "../context/WalletContext";
 import {
   computeFutureDeadline,
   getPresetDays,
   getPresetLabel,
 } from "../utils/deadlinePresets";
-import { isApiEnabled } from "../services/api";
 import {
   deleteUserTemplate,
   loadAllTemplates,
@@ -30,6 +33,7 @@ import {
 
 export default function CreateVault() {
   const navigate = useNavigate();
+  const formatIssue = useValidationMessage();
   const { balance, balanceStatus, network } = useWallet();
   const [submissionUncertain, setSubmissionUncertain] = useState(false);
   const {
@@ -82,9 +86,9 @@ export default function CreateVault() {
     reconciliationState,
     matchingVaults,
     integrityError,
+    canCheckAgain,
     checkAgain: handleCheckAgain,
     backToEdit: handleBackToEdit,
-    canCheckAgain,
   } = useCreateVaultSubmit({
     address,
     network,
@@ -111,7 +115,6 @@ export default function CreateVault() {
   const [templateNameInput, setTemplateNameInput] = useState("");
   const [renamingTemplateId, setRenamingTemplateId] = useState<string | null>(null);
   const [renameTemplateInput, setRenameTemplateInput] = useState("");
-
   const handleApplyTemplate = (template: VaultTemplate) => {
     const preset = template.deadlinePreset ?? null;
     setAmount(template.amount);
@@ -191,17 +194,17 @@ export default function CreateVault() {
   > = ["name", "amount", "deadline", "successAddress", "failureAddress", "verifierAddress"];
 
   const errorEntries = errorFieldOrder.flatMap((field) =>
-    errors[field] ? [{ key: field, message: errors[field] as string }] : [],
+    errors[field] ? [{ key: field, message: formatIssue(errors[field]) ?? "" }] : [],
   );
   const milestoneErrorEntries = [
     ...(errors.milestones?.form
-      ? [{ key: "milestones-form", message: errors.milestones.form }]
+      ? [{ key: "milestones-form", message: formatIssue(errors.milestones.form) ?? "" }]
       : []),
     ...(errors.milestones?.rows ?? []).flatMap((row, rowIndex) =>
       row
-        ? Object.values(row).map((message, errorIndex) => ({
+        ? Object.values(row).map((issue, errorIndex) => ({
             key: `milestone-${rowIndex}-${errorIndex}`,
-            message,
+            message: formatIssue(issue) ?? "",
           }))
         : [],
     ),
@@ -352,12 +355,85 @@ export default function CreateVault() {
             </div>
           )}
 
-          <DraftBanner
-            prefill={prefill}
-            draftOffer={draftOffer}
-            onRestoreDraft={handleRestoreDraft}
-            onDiscardDraft={handleDiscardDraft}
-          />
+          {prefill && (
+            <div
+              role="status"
+              style={{
+                border: "1px solid var(--border)",
+                borderRadius: "var(--radius)",
+                padding: "0.75rem",
+                background: "var(--surface)",
+                marginBottom: "1rem",
+                maxWidth: 400,
+              }}
+            >
+              <Text role="caption" as="p" style={{ margin: 0 }}>
+                Duplicating {prefill.sourceVaultName ?? "an existing vault"}.
+                Amount and destination addresses are prefilled; choose a fresh
+                deadline for this new vault.
+              </Text>
+            </div>
+          )}
+
+          {draftOffer && (
+            <div
+              role="status"
+              data-testid="create-vault-draft-banner"
+              style={{
+                border: "1px solid var(--accent)",
+                borderRadius: "var(--radius)",
+                padding: "0.75rem",
+                background: "var(--surface)",
+                marginBottom: "1rem",
+                maxWidth: 400,
+                display: "flex",
+                flexDirection: "column",
+                gap: "0.75rem",
+              }}
+            >
+              <Text role="caption" as="p" style={{ margin: 0 }}>
+                Restore draft from{" "}
+                {new Date(draftOffer.savedAt).toLocaleString()}?
+              </Text>
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  onClick={handleRestoreDraft}
+                  style={{
+                    padding: "0.5rem 1rem",
+                    border: "none",
+                    borderRadius: "var(--radius)",
+                    background: "var(--accent)",
+                    color: "var(--bg)",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    minHeight: "44px",
+                  }}
+                >
+                  <Text role="caption" as="span">
+                    Restore
+                  </Text>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDiscardDraft}
+                  style={{
+                    padding: "0.5rem 1rem",
+                    border: "1px solid var(--border)",
+                    borderRadius: "var(--radius)",
+                    background: "transparent",
+                    color: "var(--text)",
+                    cursor: "pointer",
+                    minHeight: "44px",
+                  }}
+                >
+                  <Text role="caption" as="span">
+                    Discard
+                  </Text>
+                </button>
+              </div>
+            </div>
+          )}
 
           <div
             style={{
@@ -747,14 +823,22 @@ export default function CreateVault() {
               maxWidth: 400,
             }}
           >
-            <Basics
-              name={name}
-              nameError={errors.name}
-              nameRef={nameRef}
-              onNameChange={(value) => {
-                setName(value);
+            <Field
+              ref={nameRef}
+              id="create-vault-name"
+              label="Vault name"
+              type="text"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
                 setErrors((current) => ({ ...current, name: undefined }));
               }}
+              placeholder="Website redesign"
+              maxLength={80}
+              error={formatIssue(errors.name)}
+              required
+            />
+            <AmountDeadlineSection
               amount={amount}
               amountError={errors.amount}
               amountRef={amountRef}
@@ -779,7 +863,7 @@ export default function CreateVault() {
                 setErrors((current) => ({ ...current, deadline: undefined }));
               }}
             />
-            <Destinations
+            <DestinationsSection
               successAddress={successAddress}
               failureAddress={failureAddress}
               successAddressRef={successAddressRef}
@@ -794,7 +878,7 @@ export default function CreateVault() {
                 setErrors((current) => ({ ...current, failureAddress: undefined }));
               }}
             />
-            <Verifier
+            <VerifierSection
               verifierAddress={verifierAddress}
               verifierAddressRef={verifierAddressRef}
               error={errors.verifierAddress}
@@ -803,19 +887,27 @@ export default function CreateVault() {
                 setErrors((current) => ({ ...current, verifierAddress: undefined }));
               }}
             />
-            <Milestones
+            <MilestonesSection
               milestones={milestones}
-              milestoneErrors={errors.milestones}
-              milestoneTitleRefs={milestoneTitleRefs}
-              milestoneCriteriaRefs={milestoneCriteriaRefs}
-              onMilestoneUpdate={updateMilestone}
-              onMilestoneMove={moveMilestone}
-              onMilestoneRemove={removeMilestone}
-              onMilestoneAdd={addMilestone}
-              evidenceUrl={evidenceUrl ?? ""}
-              onEvidenceChange={setEvidenceUrl}
-              showApiEvidenceNote={isApiEnabled()}
+              errors={errors.milestones}
+              titleRefs={milestoneTitleRefs}
+              criteriaRefs={milestoneCriteriaRefs}
+              onUpdate={updateMilestone}
+              onMove={moveMilestone}
+              onRemove={removeMilestone}
+              onAdd={addMilestone}
             />
+            <EvidenceUpload value={evidenceUrl ?? ""} onChange={setEvidenceUrl} />
+            {isApiEnabled() && (
+              <Text
+                role="caption"
+                as="p"
+                data-testid="evidence-api-note"
+                style={{ color: "var(--muted)", margin: 0 }}
+              >
+                Evidence links aren't saved by the API yet
+              </Text>
+            )}
             <button
               type="submit"
               style={{
