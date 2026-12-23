@@ -156,4 +156,16 @@ describe('VerifierDashboard page', () => {
     expect(screen.getByText('You have no pending validations at this time.')).toBeInTheDocument();
     expect(screen.getByText('No recent decisions found.')).toBeInTheDocument();
   });
+
+  it('loads validation history from the store on mount', () => {
+    const originalLoadHistory = useVerifierStore.getState().loadHistory;
+    const loadHistory = vi.fn().mockResolvedValue(undefined);
+    useVerifierStore.setState({ loadHistory });
+    try {
+      renderDashboard();
+      expect(loadHistory).toHaveBeenCalledTimes(1);
+    } finally {
+      useVerifierStore.setState({ loadHistory: originalLoadHistory });
+    }
+  });
 });

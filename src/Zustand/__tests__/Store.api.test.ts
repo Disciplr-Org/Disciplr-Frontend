@@ -8,6 +8,8 @@ const { mockSubmitValidation, mockListPendingValidations } = vi.hoisted(() => ({
 vi.mock("../../services/vaultService", () => ({
   submitValidation: mockSubmitValidation,
   listPendingValidations: mockListPendingValidations,
+  listValidationHistory: vi.fn().mockResolvedValue([]),
+  invalidateValidationHistoryCache: vi.fn(),
 }));
 
 import { useVerifierStore, type ValidationTask } from "../Store";

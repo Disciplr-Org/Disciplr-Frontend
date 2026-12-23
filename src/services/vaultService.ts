@@ -15,7 +15,8 @@ import type { ValidationTask } from "../Zustand/Store";
 import type { SubmitValidationInput } from "./api";
 import { MASTER_VAULTS } from "../fixtures/vaults";
 import { MASTER_ACTIVITY } from "../fixtures/transactions";
-import { initialPending } from "../fixtures/validations";
+import { initialPending, initialHistory } from "../fixtures/validations";
+import { mapApiVaultsToValidationHistory } from "./validationAdapter";
 import { cached, invalidate, type CacheOptions } from "./queryCache";
 import {
   isValidVaultRouteId,
@@ -29,6 +30,7 @@ import { normalizeEvidenceUrl } from "../utils/url";
 import {
   isApiEnabled,
   apiListVaults,
+  apiListRawVaults,
   apiGetVault,
   apiCreateVault,
   apiValidateNextMilestone,
@@ -75,10 +77,47 @@ export function listPendingValidations(options?: CacheOptions): Promise<Validati
   return cached(PENDING_VALIDATIONS_CACHE_KEY, apiListPendingValidations, options);
 }
 
+export const VALIDATION_HISTORY_CACHE_PREFIX = "validations:history";
+
+export function validationHistoryCacheKey(verifier: string): string {
+  return `${VALIDATION_HISTORY_CACHE_PREFIX}:${verifier}`;
+}
+
+export function invalidateValidationHistoryCache(verifier?: string): void {
+  if (verifier) {
+    invalidate(validationHistoryCacheKey(verifier));
+    return;
+  }
+  invalidate(VALIDATION_HISTORY_CACHE_PREFIX);
+}
+
+/**
+ * The connected verifier's decision history. In API mode this derives rows from
+ * vaults assigned to `verifier` joined with validate/redirect activity, cached
+ * per wallet. Offline mode keeps the fixture history.
+ */
+export function listValidationHistory(
+  verifier: string,
+  options?: CacheOptions,
+): Promise<ValidationTask[]> {
+  if (!isApiEnabled()) return Promise.resolve([...initialHistory]);
+  const wallet = typeof verifier === "string" ? verifier.trim() : "";
+  if (!wallet) return Promise.resolve([]);
+  return cached(
+    validationHistoryCacheKey(wallet),
+    async () => {
+      const [vaults, activity] = await Promise.all([apiListRawVaults(), apiListActivity()]);
+      return mapApiVaultsToValidationHistory(vaults, activity, wallet);
+    },
+    options,
+  );
+}
+
 export async function submitValidation(input: SubmitValidationInput): Promise<void> {
   if (!isApiEnabled()) return;
   await apiSubmitValidation(input);
   invalidatePendingValidationsCache();
+  invalidateValidationHistoryCache();
 }
 
 export { MASTER_VAULTS } from "../fixtures/vaults";

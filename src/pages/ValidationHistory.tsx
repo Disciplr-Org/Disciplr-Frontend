@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Text } from '../components/Text';
 import { useVerifierStore } from '../Zustand/Store';
+import { useOptionalWallet } from '../context/WalletContext';
+import { isApiEnabled } from '../services/api';
 import {
   filterValidationHistory,
   paginate,
@@ -20,6 +22,20 @@ import './ValidationHistory.css';
 export default function ValidationHistory() {
   const navigate = useNavigate();
   const validationHistory = useVerifierStore((state) => state.validationHistory);
+  const loadHistory = useVerifierStore((state) => state.loadHistory);
+  const historyStatus = useVerifierStore((state) => state.historyStatus) ?? 'ready';
+  const historyError = useVerifierStore((state) => state.historyError) ?? null;
+  const wallet = useOptionalWallet();
+  const walletAddress = wallet?.address ?? null;
+
+  useEffect(() => {
+    if (typeof loadHistory === 'function') void loadHistory();
+  }, [loadHistory, walletAddress]);
+
+  const retryHistory = () => {
+    if (typeof loadHistory === 'function') void loadHistory({ force: true });
+  };
+
   const [statusFilter, setStatusFilter] = useState<ValidationHistoryStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [fromDate, setFromDate] = useState('');
@@ -78,6 +94,30 @@ export default function ValidationHistory() {
         </Text>
       </header>
 
+      {historyError && (
+        <div
+          role="alert"
+          className="p-4 border rounded-lg flex flex-col md:flex-row md:items-center md:justify-between gap-3"
+          style={{
+            background: 'var(--danger-transparent)',
+            borderColor: 'var(--danger)',
+            color: 'var(--danger)',
+          }}
+        >
+          <Text role="body" as="p">
+            Validation history could not be loaded. {historyError}
+          </Text>
+          <button
+            type="button"
+            onClick={retryHistory}
+            className="px-4 py-2 border rounded text-sm font-medium"
+            style={{ borderColor: 'var(--danger)', color: 'var(--danger)', background: 'transparent' }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Stats / Ratio Banner */}
       <section className="history-stats flex flex-col md:flex-row gap-4 p-6 border rounded-lg shadow-sm">
         <div className="flex-1">
@@ -96,6 +136,17 @@ export default function ValidationHistory() {
           <Text role="body" as="p" className="history-muted">Approval Rate</Text>
           <Text role="display" as="h2">{approvalRate}%</Text>
         </div>
+        {isApiEnabled() && (
+          <div className="flex items-start">
+            <span
+              data-testid="history-source"
+              className="text-xs px-2 py-1 rounded font-medium"
+              style={{ background: 'var(--accent-transparent)', color: 'var(--accent)' }}
+            >
+              From API
+            </span>
+          </div>
+        )}
       </section>
 
       <section
@@ -190,7 +241,11 @@ export default function ValidationHistory() {
 
       {/* History Log */}
       <section className="history-table-card border rounded-lg shadow-sm">
-        {total === 0 ? (
+        {historyStatus === 'loading' && total === 0 ? (
+          <div role="status" className="history-empty p-12 text-center">
+            <Text role="body" as="p">Loading validation history…</Text>
+          </div>
+        ) : total === 0 ? (
           <div className="history-empty p-12 text-center">
             <Text role="body" as="h3">No History Found</Text>
             <Text role="body" as="p" className="mt-2">You haven't processed any validations yet.</Text>

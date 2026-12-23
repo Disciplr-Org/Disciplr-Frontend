@@ -1,7 +1,8 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Text } from '../components/Text';
 import { useVerifierStore, type ValidationTask } from '../Zustand/Store';
+import { useOptionalWallet } from '../context/WalletContext';
 import VerifierMetrics from '../components/VerifierMetrics';
 import { StatusChip } from '../components/StatusChip';
 import { daysRemaining } from '../utils/dashboard';
@@ -47,6 +48,13 @@ export default function VerifierDashboard() {
   // `computeVerifierMetrics` in ../utils/verifierMetrics.ts.
   const pendingValidations = useVerifierStore((state) => state.pendingValidations);
   const validationHistory = useVerifierStore((state) => state.validationHistory);
+  const loadHistory = useVerifierStore((state) => state.loadHistory);
+  const wallet = useOptionalWallet();
+  const walletAddress = wallet?.address ?? null;
+
+  useEffect(() => {
+    if (typeof loadHistory === 'function') void loadHistory();
+  }, [loadHistory, walletAddress]);
 
   const safeHistory = useMemo(() => sanitizeTasks(validationHistory ?? []), [validationHistory]);
   const safePending = useMemo(() => {

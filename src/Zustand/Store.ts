@@ -6,7 +6,13 @@ import {
   type SubmitValidationInput,
   type ValidationDecision,
 } from "../services/api";
-import { listPendingValidations, submitValidation } from "../services/vaultService";
+import {
+  invalidateValidationHistoryCache,
+  listPendingValidations,
+  listValidationHistory,
+  submitValidation,
+} from "../services/vaultService";
+import { getSession, subscribeSession } from "./sessionBoundary";
 import { createSingleFlightRunner, type SingleFlightRunner } from "../utils/singleFlight";
 import { logger } from "../utils/logger";
 
@@ -108,6 +114,7 @@ export type ValidationTask = {
   vaultId?: string;
   milestoneId?: string;
   assignedVerifier?: string;
+  txHash?: string;
 };
 
 export type ValidationDecisionOutcome = {
@@ -118,14 +125,19 @@ export type ValidationDecisionOutcome = {
 
 type QueueLoadOptions = { force?: boolean };
 
+export type HistoryLoadStatus = 'idle' | 'loading' | 'ready' | 'error';
+
 type VerifierStoreType = {
   pendingValidations: ValidationTask[];
   validationHistory: ValidationTask[];
+  historyStatus: HistoryLoadStatus;
+  historyError: string | null;
   approveValidation: (id: string, notes?: string) => void | Promise<void>;
   rejectValidation: (id: string, notes?: string) => void | Promise<void>;
   batchApprove: (ids: string[], notes?: string) => void | Promise<ValidationDecisionOutcome[]>;
   batchReject: (ids: string[], notes?: string) => void | Promise<ValidationDecisionOutcome[]>;
   loadQueue: (options?: QueueLoadOptions) => Promise<void>;
+  loadHistory: (options?: QueueLoadOptions) => Promise<void>;
 };
 
 // Mock initial data lives in src/fixtures/validations.ts (imported at top).
@@ -198,6 +210,31 @@ function rollbackDecision(
   };
 }
 
+// Decisions made during this session are kept aside so the history page shows
+// them immediately and deduplicates them when the server copy arrives later.
+const sessionHistoryDecisions = new Map<string, ValidationTask>();
+let lastHistorySessionAddress: string | null = getSession().address;
+
+function mergeHistoryWithSessionDecisions(serverHistory: ValidationTask[]): ValidationTask[] {
+  const merged: ValidationTask[] = [];
+  const seen = new Set<string>();
+  for (const task of sessionHistoryDecisions.values()) {
+    if (seen.has(task.id)) continue;
+    seen.add(task.id);
+    merged.push(task);
+  }
+  for (const task of serverHistory) {
+    if (seen.has(task.id)) continue;
+    seen.add(task.id);
+    merged.push(task);
+  }
+  return merged.sort((a, b) => {
+    const aTime = a.decidedAt ? Date.parse(a.decidedAt) : 0;
+    const bTime = b.decidedAt ? Date.parse(b.decidedAt) : 0;
+    return (Number.isFinite(bTime) ? bTime : 0) - (Number.isFinite(aTime) ? aTime : 0);
+  });
+}
+
 export const useVerifierStore = create<VerifierStoreType>((set, get) => {
   const submitDecisions = async (
     ids: string[],
@@ -215,7 +252,13 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
       pendingValidations: state.pendingValidations,
       validationHistory: state.validationHistory,
     };
+    const targetIds = new Set(targets.map((task) => task.id));
     set((current) => applyDecision(current, targets.map((task) => task.id), decision, notes));
+    if (isApiEnabled()) {
+      for (const task of get().validationHistory) {
+        if (targetIds.has(task.id)) sessionHistoryDecisions.set(task.id, task);
+      }
+    }
 
     const outcomes = await Promise.all(
       targets.map(async (task): Promise<ValidationDecisionOutcome> => {
@@ -239,14 +282,23 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
       outcomes.filter((outcome) => !outcome.ok).map((outcome) => outcome.id),
     );
     if (failedIds.size > 0) {
+      for (const id of failedIds) sessionHistoryDecisions.delete(id);
       set(rollbackDecision(snapshot, failedIds));
+    }
+    if (isApiEnabled()) {
+      invalidateValidationHistoryCache();
     }
     return outcomes;
   };
 
+  const apiMode = isApiEnabled();
+
   return {
     pendingValidations: initialPending,
-    validationHistory: initialHistory,
+    // In API mode the fixture history is never shown, not even briefly.
+    validationHistory: apiMode ? [] : initialHistory,
+    historyStatus: apiMode ? 'idle' : 'ready',
+    historyError: null,
 
     approveValidation: (id, notes) => {
       if (!isApiEnabled()) {
@@ -297,7 +349,54 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
         });
       }
     },
+
+    loadHistory: async (options) => {
+      if (!isApiEnabled()) {
+        // Offline fixture mode keeps initialHistory (plus any local decisions).
+        set((state) =>
+          state.historyStatus === 'ready'
+            ? state
+            : { validationHistory: initialHistory, historyStatus: 'ready', historyError: null },
+        );
+        return;
+      }
+      const address = getSession().address;
+      if (!address) {
+        set({ validationHistory: [], historyStatus: 'ready', historyError: null });
+        return;
+      }
+      set({ historyStatus: 'loading', historyError: null });
+      try {
+        const serverHistory = await listValidationHistory(address, options);
+        if (getSession().address !== address) return;
+        set({
+          validationHistory: mergeHistoryWithSessionDecisions(serverHistory),
+          historyStatus: 'ready',
+          historyError: null,
+        });
+      } catch (error) {
+        if (getSession().address !== address) return;
+        logger.warn('[useVerifierStore] Unable to load validation history from API.', {
+          error: errorMessage(error),
+        });
+        set({ historyStatus: 'error', historyError: errorMessage(error) });
+      }
+    },
   };
+});
+
+// Clear wallet-scoped history when the connected wallet changes or disconnects.
+subscribeSession((next) => {
+  if (next.address === lastHistorySessionAddress) return;
+  lastHistorySessionAddress = next.address;
+  if (!isApiEnabled()) return;
+  sessionHistoryDecisions.clear();
+  invalidateValidationHistoryCache();
+  useVerifierStore.setState({
+    validationHistory: [],
+    historyStatus: 'idle',
+    historyError: null,
+  });
 });
 
 export * from "./notificationPreferences";

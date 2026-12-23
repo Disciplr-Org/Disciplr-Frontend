@@ -293,6 +293,62 @@ describe('ValidationHistory', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/verifier');
   });
 
+  it('calls loadHistory on mount when the store provides it', () => {
+    const loadHistory = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(useVerifierStore).mockImplementation(
+      ((selector: (state: Record<string, unknown>) => unknown) =>
+        selector({ validationHistory: baseHistory, loadHistory })) as typeof useVerifierStore,
+    );
+
+    render(<ValidationHistory />);
+
+    expect(loadHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a loading state while history is loading', () => {
+    vi.mocked(useVerifierStore).mockImplementation(
+      ((selector: (state: Record<string, unknown>) => unknown) =>
+        selector({
+          validationHistory: [],
+          historyStatus: 'loading',
+          loadHistory: vi.fn(),
+        })) as typeof useVerifierStore,
+    );
+
+    render(<ValidationHistory />);
+
+    expect(screen.getByRole('status')).toHaveTextContent(/Loading validation history/i);
+  });
+
+  it('renders a retry alert when history fails to load', () => {
+    const loadHistory = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(useVerifierStore).mockImplementation(
+      ((selector: (state: Record<string, unknown>) => unknown) =>
+        selector({
+          validationHistory: [],
+          historyStatus: 'error',
+          historyError: 'Network request failed',
+          loadHistory,
+        })) as typeof useVerifierStore,
+    );
+
+    render(<ValidationHistory />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/Validation history could not be loaded/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(loadHistory).toHaveBeenLastCalledWith({ force: true });
+  });
+
+  it('shows the "From API" source chip in API mode', () => {
+    vi.stubEnv('VITE_API', 'https://api.test/api');
+    try {
+      renderHistory();
+      expect(screen.getByTestId('history-source')).toHaveTextContent('From API');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   describe('date range filters', () => {
     it('filters to only items on or after the from date', () => {
       renderHistory();

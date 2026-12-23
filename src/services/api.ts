@@ -700,6 +700,30 @@ export async function apiFailVault(vault: Vault, actor: string): Promise<void> {
   });
 }
 
+/** Raw parsed `/vaults` list (keeps API field names for adapters). */
+export async function apiListRawVaults(): Promise<ApiVault[]> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = "/vaults";
+  const raw = await request<unknown>(endpoint);
+  if (!Array.isArray(raw)) {
+    throw invalidResponseError(endpoint, ["Expected an array of vaults."]);
+  }
+  const vaults: ApiVault[] = [];
+  raw.forEach((item, index) => {
+    const parsed = parseApiVault(item);
+    if (!parsed.ok) {
+      logger.warn("Dropping invalid vault from API response", {
+        endpoint,
+        index,
+        issues: parsed.issues,
+      });
+      return;
+    }
+    vaults.push(parsed.value);
+  });
+  return vaults;
+}
+
 export async function apiListPendingValidations(): Promise<ValidationTask[]> {
   if (!isApiEnabled()) throw new ApiError("API not configured", 0);
   const endpoint = "/vaults";
