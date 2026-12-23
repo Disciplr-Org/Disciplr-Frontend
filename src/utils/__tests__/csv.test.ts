@@ -3,8 +3,11 @@ import type { ValidationTask } from '../../Zustand/Store';
 import type { VaultActivityRecord } from '../../services/vaultService';
 import {
   NON_FINITE_NUMERIC_PLACEHOLDER,
+  buildVaultTransactionsFilename,
   downloadCsv,
+  exportTransactionsCsv,
   normalizeNumericCell,
+  sanitizeFilenameSegment,
   toCsv,
 } from '../csv';
 
@@ -394,5 +397,72 @@ describe('downloadCsv', () => {
     expect(blobMock).toHaveBeenCalledWith(['\uFEFFa,b,c'], { type: 'text/csv;charset=utf-8;' });
 
     global.Blob = originalBlob;
+  });
+});
+
+describe('sanitizeFilenameSegment', () => {
+  it('strips path traversal characters', () => {
+    expect(sanitizeFilenameSegment('../x')).toBe('x');
+  });
+
+  it('keeps only alphanumerics, underscores and hyphens', () => {
+    expect(sanitizeFilenameSegment('vault_01-ABC')).toBe('vault_01-ABC');
+    expect(sanitizeFilenameSegment('a b/c\\d:e*f?g')).toBe('abcdefg');
+  });
+
+  it('returns an empty string for input with no safe characters', () => {
+    expect(sanitizeFilenameSegment('../..')).toBe('');
+  });
+});
+
+describe('buildVaultTransactionsFilename', () => {
+  it('builds the vault transactions filename with a YYYYMMDD date', () => {
+    const date = new Date('2026-03-04T12:00:00.000Z');
+    expect(buildVaultTransactionsFilename('vault-123', date)).toBe(
+      'vault-vault-123-transactions-20260304.csv',
+    );
+  });
+
+  it('sanitises a traversal-style vault id', () => {
+    const date = new Date('2026-03-04T12:00:00.000Z');
+    expect(buildVaultTransactionsFilename('../x', date)).toBe('vault-x-transactions-20260304.csv');
+  });
+});
+
+describe('exportTransactionsCsv', () => {
+  it('calls downloadCsv once with the transactions CSV and filename', () => {
+    const downloadSpy = vi.fn();
+    const rows = [
+      baseTx({ id: 'tx-001', amount: 1.5, fee: 0.25 }),
+      baseTx({ id: 'tx-002', amount: 2.5, fee: 0.5 }),
+    ];
+
+    exportTransactionsCsv(rows, 'vault-abc-transactions-20260304.csv', downloadSpy);
+
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
+    const [csv, filename] = downloadSpy.mock.calls[0];
+    expect(filename).toBe('vault-abc-transactions-20260304.csv');
+    expect(csv).toBe(toCsv(rows, 'transactions'));
+    expect(csv.split('\r\n')).toHaveLength(3);
+  });
+
+  it('escapes a memo beginning with = with a leading apostrophe', () => {
+    const downloadSpy = vi.fn();
+    const rows = [baseTx({ memo: '=HYPERLINK("http://evil")' })];
+
+    exportTransactionsCsv(rows, 'vault-abc-transactions-20260304.csv', downloadSpy);
+
+    const [csv] = downloadSpy.mock.calls[0];
+    expect(csv).toContain('"\'=HYPERLINK(""http://evil"")"');
+  });
+
+  it('formats amounts and fees to 7 decimals through normalizeNumericCell', () => {
+    const downloadSpy = vi.fn();
+    const rows = [baseTx({ amount: 1.23456789, fee: 0.00000012 })];
+
+    exportTransactionsCsv(rows, 'vault-abc-transactions-20260304.csv', downloadSpy);
+
+    const [csv] = downloadSpy.mock.calls[0];
+    expect(csv).toContain(',1.2345679,0.0000001,');
   });
 });

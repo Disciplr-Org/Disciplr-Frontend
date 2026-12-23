@@ -13,6 +13,7 @@ import { formatDate, formatUsdc } from "../utils/format";
 import { withTimeout, ConnectTimeoutError } from "../utils/withTimeout";
 import { logger } from "../utils/logger";
 import { useConnectivityStore } from "./connectivity";
+import { getAccessToken, refreshOnce, clearTokens } from "./authSession";
 import { getSession } from "../Zustand/sessionBoundary";
 import { isValidStellarAddress } from "../utils/stellarAddress";
 import {
@@ -503,21 +504,39 @@ async function request<T>(
   const baseUrl = getRawApiBase();
   if (!baseUrl) throw new ApiError("API not configured", 0);
   const { timeoutMs, ...fetchInit } = init ?? {};
-  let res: Response;
-  let attempts: number;
-  try {
-    const result = await fetchWithPolicy(
+  const callerSignal = fetchInit.signal ?? undefined;
+
+  const buildHeaders = (): Record<string, string> => {
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      ...((fetchInit.headers as Record<string, string> | undefined) ?? {}),
+    };
+    const token = getAccessToken();
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+    return headers;
+  };
+
+  const doFetch = async () => {
+    return fetchWithPolicy(
       `${baseUrl}${path}`,
       {
         ...fetchInit,
-        headers: { "content-type": "application/json", ...(fetchInit.headers ?? {}) },
+        headers: buildHeaders(),
       },
       timeoutMs !== undefined ? { timeoutMs } : undefined,
     );
+  };
+
+  let res: Response;
+  let attempts: number;
+  try {
+    const result = await doFetch();
     res = result.response;
     attempts = result.attempts;
   } catch (err) {
-    if (isAbortError(err, fetchInit.signal ?? undefined)) {
+    if (isAbortError(err, callerSignal)) {
       throw err;
     }
     useConnectivityStore.getState().reportApiFailure(0);
@@ -526,11 +545,43 @@ async function request<T>(
     }
     throw new ApiError("Could not reach the Disciplr API.", 0);
   }
+
+  // On 401, attempt a single transparent refresh (never for /auth/* endpoints).
+  if (res.status === 401 && !path.startsWith("/api/auth/")) {
+    try {
+      await refreshOnce();
+    } catch (refreshErr) {
+      if (isAbortError(refreshErr, callerSignal)) {
+        throw refreshErr;
+      }
+      clearTokens();
+      throw new ApiError("Authentication required.", 401, [], undefined, attempts);
+    }
+    if (callerSignal?.aborted) {
+      throw createAbortError(callerSignal);
+    }
+    try {
+      const retry = await doFetch();
+      res = retry.response;
+      attempts = retry.attempts;
+    } catch (err) {
+      if (isAbortError(err, callerSignal)) {
+        throw err;
+      }
+      useConnectivityStore.getState().reportApiFailure(0);
+      if (err instanceof ApiError) throw err;
+      throw new ApiError("Could not reach the Disciplr API.", 0);
+    }
+  }
+
   const rawBody: unknown = await res.json().catch(() => ({}));
   const body = isRecord(rawBody)
     ? (rawBody as { error?: unknown; details?: unknown; data?: T })
     : {};
   if (!res.ok) {
+    if (res.status === 401) {
+      clearTokens();
+    }
     if (res.status >= 500) {
       useConnectivityStore.getState().reportApiFailure(res.status);
     }
