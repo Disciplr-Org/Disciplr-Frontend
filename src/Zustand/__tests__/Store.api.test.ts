@@ -30,12 +30,16 @@ const task = (id: string, extra: Partial<ValidationTask> = {}): ValidationTask =
 
 describe("verifier store — API mode", () => {
   beforeEach(() => {
+    // These tests assert immediate submission; the undo window itself is
+    // covered in Store.undo.test.tsx.
+    __setDecisionUndoMsForTests(0);
     vi.stubEnv("VITE_API", "https://api.test/api");
     mockSubmitValidation.mockReset();
     mockListPendingValidations.mockReset();
     mockSubmitValidation.mockResolvedValue(undefined);
     mockListPendingValidations.mockResolvedValue([]);
     useVerifierStore.setState({
+      pendingDecisions: {},
       pendingValidations: [
         task("a", { vaultId: "vault-a", milestoneId: "m-a" }),
         task("b", { vaultId: "vault-b", milestoneId: "m-b" }),
@@ -46,6 +50,7 @@ describe("verifier store — API mode", () => {
   });
 
   afterEach(() => {
+    __setDecisionUndoMsForTests(null);
     vi.unstubAllEnvs();
   });
 
@@ -124,6 +129,7 @@ describe("verifier store — API mode", () => {
 
   it("ignores a queued task that is already in history after recovery reload", async () => {
     useVerifierStore.setState({
+      pendingDecisions: {},
       pendingValidations: [task("a", { vaultId: "vault-a", milestoneId: "m-a" })],
       validationHistory: [task("a", { status: "approved" })],
     });

@@ -5,7 +5,7 @@ import { CountdownDeadline } from '../components/CountdownDeadline';
 import { Text } from '../components/Text';
 import { VerifierMetricsBar } from '../components/VerifierMetricsBar';
 import { computeVerifierMetrics, CRITICAL_DAYS_THRESHOLD } from '../utils/verifierMetrics';
-import { useVerifierStore, type ValidationDecisionOutcome } from '../Zustand/Store';
+import { getDecisionUndoMs, useVerifierStore, type ValidationDecisionOutcome } from '../Zustand/Store';
 import { useOnRecovered } from '../hooks/useOnRecovered';
 import { StatusChip } from '../components/StatusChip';
 import { Skeleton } from '../components/Skeleton';
@@ -34,6 +34,29 @@ const MAX_NOTES_LENGTH = MAX_BATCH_NOTES_LENGTH;
 
 type BatchDecision = 'approve' | 'reject';
 
+/** Subtle countdown for decisions still inside their undo window. */
+function PendingDecisionBanner() {
+  const pendingDecisions = useVerifierStore((state) => state.pendingDecisions);
+  const tick = useCurrentTime(500);
+  const pending = Object.values(pendingDecisions ?? {});
+  if (pending.length === 0) return null;
+  return (
+    <div role="status" aria-live="polite" className="flex flex-col gap-1">
+      {pending.map((entry) => {
+        const seconds = Math.max(0, Math.ceil((entry.submitAt - tick) / 1000));
+        const verb = entry.decision === 'approve' ? 'Approved' : 'Rejected';
+        const noun = entry.taskIds.length === 1 ? 'milestone' : 'milestones';
+        return (
+          <Text key={entry.id} role="body" as="p" className="text-sm" style={{ color: 'var(--muted)' }}>
+            {verb} {entry.taskIds.length} {noun} - Submitting in {seconds}s
+            {entry.paused ? ' (paused)' : ''}
+          </Text>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function PendingValidations() {
   const navigate = useNavigate();
   const pendingValidations = useVerifierStore((state) => state.pendingValidations);
@@ -43,7 +66,15 @@ export default function PendingValidations() {
   const batchApprove = useVerifierStore((state) => state.batchApprove);
   const batchReject = useVerifierStore((state) => state.batchReject);
   const loadQueue = useVerifierStore((state) => state.loadQueue);
+  const flushDecisions = useVerifierStore((state) => state.flushDecisions);
   const now = useCurrentTime();
+
+  // Flush any decision still in its undo window when the tab goes away.
+  useEffect(() => {
+    const flush = () => { void flushDecisions?.(); };
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
+  }, [flushDecisions]);
 
   const isQueueLoading = queueStatus === 'idle' || queueStatus === 'loading';
 
@@ -198,12 +229,18 @@ export default function PendingValidations() {
       };
 
       try {
+        // The store applies the batch optimistically and holds submission
+        // for the undo window (toast with Undo), so close the modal now
+        // instead of blocking on the submission promise. Failures after
+        // the window roll tasks back to the queue with an error toast.
         const result =
           decision === 'approve'
             ? batchApprove(targetIds, trimmedNotes)
             : batchReject(targetIds, trimmedNotes);
 
-        if (result && typeof (result as Promise<ValidationDecisionOutcome[]>).then === 'function') {
+        if (result && typeof (result as Promise<ValidationDecisionOutcome[]>).then === 'function' && getDecisionUndoMs() <= 0) {
+          // Undo window disabled: submission is immediate, so report
+          // per-item failures inline and keep failed tasks selected.
           return (result as Promise<ValidationDecisionOutcome[]>)
             .then((outcomes) => {
               const failures = outcomes.filter((outcome) => !outcome.ok);
@@ -227,7 +264,9 @@ export default function PendingValidations() {
             })
             .finally(finish);
         }
-
+        if (result && typeof (result as Promise<ValidationDecisionOutcome[]>).then === 'function') {
+          (result as Promise<ValidationDecisionOutcome[]>).catch(reportError);
+        }
         setSelectedIds([]);
         finish();
         return true;
@@ -303,6 +342,8 @@ export default function PendingValidations() {
       </header>
 
       <VerifierMetricsBar metrics={metrics} />
+
+      <PendingDecisionBanner />
 
       <section
         aria-label="Pending validation filters"

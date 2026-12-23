@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Breadcrumb from '../components/Breadcrumb';
 import { Text } from '../components/Text';
@@ -83,6 +83,16 @@ export default function ValidationDetail() {
   const approveValidation = useVerifierStore((state) => state.approveValidation);
   const rejectValidation = useVerifierStore((state) => state.rejectValidation);
   const loadQueue = useVerifierStore((state) => state.loadQueue);
+  const flushDecisions = useVerifierStore((state) => state.flushDecisions);
+  const validationHistory = useVerifierStore((state) => state.validationHistory);
+  const pendingDecisions = useVerifierStore((state) => state.pendingDecisions);
+
+  // Flush any decision still in its undo window when the tab goes away.
+  useEffect(() => {
+    const flush = () => { void flushDecisions?.(); };
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
+  }, [flushDecisions]);
 
   useEffect(() => {
     if (typeof loadQueue === 'function') void loadQueue();
@@ -96,12 +106,25 @@ export default function ValidationDetail() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [checkedCriteria, setCheckedCriteria] = useState<Set<string>>(new Set());
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Synchronous guard: state alone cannot stop a second confirm click that
+  // lands before the modal has re-rendered/closed.
+  const submitLockRef = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Input validation & boundary handling for vaultId and store state
   const cleanVaultId = typeof vaultId === 'string' ? vaultId.trim() : '';
   const taskList = Array.isArray(pendingValidations) ? pendingValidations : [];
-  const task = taskList.find((t) => Boolean(t) && t.id === cleanVaultId);
+  // During the undo window the task already sits in history; keep showing
+  // it here (with the Undo toast) until the decision settles.
+  const pendingDecisionIds = new Set(
+    Object.values(pendingDecisions ?? {}).flatMap((entry) => entry.taskIds),
+  );
+  const historyList = Array.isArray(validationHistory) ? validationHistory : [];
+  const task =
+    taskList.find((t) => Boolean(t) && t.id === cleanVaultId) ??
+    historyList.find(
+      (t) => Boolean(t) && t.id === cleanVaultId && pendingDecisionIds.has(t.id),
+    );
   useDocumentTitle(task?.vaultName ? `${task.vaultName} · Validation` : '');
   const { notes, setNotes, clearDraft } = useNotesDraft(task?.id);
 
@@ -213,7 +236,7 @@ export default function ValidationDetail() {
 
   const executeAction = (decision: 'approve' | 'reject', modalNotes: string) => {
     // Single-flight / idempotency guard
-    if (isSubmitting) {
+    if (isSubmitting || submitLockRef.current) {
       return;
     }
 
@@ -230,19 +253,35 @@ export default function ValidationDetail() {
       return;
     }
 
+    submitLockRef.current = true;
     setIsSubmitting(true);
     setActionError(null);
 
     try {
+      // The store applies the decision optimistically and holds submission
+      // for the undo window, so close the modal at once to leave the Undo
+      // toast reachable, then navigate only once the decision settles.
+      // Undo/cancel returns the task to the queue and keeps us here; a
+      // submission failure rolls back and keeps the notes draft for retry.
       const result = decision === 'approve'
         ? approveValidation(task.id, modalNotes)
         : rejectValidation(task.id, modalNotes);
 
       if (result && typeof (result as Promise<unknown>).then === 'function') {
+        setIsModalOpen(false);
         (result as Promise<unknown>)
           .then(() => {
+            const stillPending =
+              typeof useVerifierStore.getState === 'function' &&
+              useVerifierStore
+                .getState()
+                .pendingValidations?.some((t) => t.id === task.id);
+            if (stillPending) {
+              submitLockRef.current = false;
+              setIsSubmitting(false);
+              return;
+            }
             clearDraft();
-            setIsModalOpen(false);
             navigate('/verifier/queue');
           })
           .catch((err) => {
@@ -251,18 +290,21 @@ export default function ValidationDetail() {
             setActionError(message);
           })
           .finally(() => {
+            submitLockRef.current = false;
             setIsSubmitting(false);
           });
       } else {
         clearDraft();
         setIsModalOpen(false);
         navigate('/verifier/queue');
+        submitLockRef.current = false;
         setIsSubmitting(false);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'An error occurred while processing validation.';
       logger.error('[ValidationDetail] Action execution failed:', err);
       setActionError(message);
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -469,8 +511,8 @@ export default function ValidationDetail() {
                 aria-disabled={!gateOpen || isSubmitting}
                 className="w-full py-3 font-bold rounded transition disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{
-                  background: gateOpen ? 'var(--success)' : 'var(--muted)',
-                  color: 'white',
+                  background: gateOpen ? 'var(--success)' : 'var(--surface-raised)',
+                  color: gateOpen ? 'var(--success-fg)' : 'var(--muted)',
                   cursor: gateOpen && !isSubmitting ? 'pointer' : 'not-allowed',
                   opacity: gateOpen && !isSubmitting ? 1 : 0.5,
                 }}
@@ -481,7 +523,7 @@ export default function ValidationDetail() {
                 onClick={() => handleOpenModal('reject')}
                 disabled={isSubmitting}
                 className="w-full py-3 font-bold rounded transition disabled:opacity-50 disabled:cursor-not-allowed"
-                style={{ background: 'var(--danger)', color: 'white' }}
+                style={{ background: 'var(--danger)', color: 'var(--danger-fg)' }}
               >
                 {isSubmitting && confirmAction === 'reject' ? 'Rejecting…' : 'Reject Milestone'}
               </button>

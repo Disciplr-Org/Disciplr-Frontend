@@ -97,6 +97,11 @@ export const es: PartialMessageCatalog = {
   'dashboard.yourVaults.unverifiedCount':
     '{count} bóveda no se pudo verificar y no se muestra.|{count} bóvedas no se pudieron verificar y no se muestran.',
   'dashboard.recentActivity.title': 'Actividad Reciente',
+  'dashboard.activity.created': 'Bóveda creada',
+  'dashboard.activity.validated': 'Hito validado',
+  'dashboard.activity.released': 'Fondos liberados',
+  'dashboard.activity.redirected': 'Fondos redirigidos',
+  'dashboard.activity.other': 'Actividad de la bóveda',
   'dashboard.successRate.title': 'Tasa de Éxito',
   'dashboard.successRate.lastSixMonths': 'Últimos 6 meses',
 
