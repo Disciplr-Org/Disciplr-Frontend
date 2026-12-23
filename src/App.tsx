@@ -25,6 +25,7 @@ import Docs from './pages/Docs'
 const Analytics = lazy(() => import('./pages/Analytics'))
 const Notification = lazy(() => import('./pages/Notification'))
 const NotificationSettings = lazy(() => import('./pages/NotificationSettings'))
+const PrivacySettings = lazy(() => import('./pages/PrivacySettings'))
 const VaultTransactions = lazy(() => import('./pages/VaultTransactions'))
 const HelpArticle = lazy(() => import('./pages/HelpArticle'))
 
@@ -82,6 +83,7 @@ const PROTECTED_PATHS = [
   '/vaults/create',
   '/verifier/queue',
   '/verifier/queue/:vaultId',
+  '/settings/privacy',
   '/organizations/:orgId/analytics',
 ] as const
 
@@ -186,6 +188,18 @@ export default function App() {
                       <LazyRoute>
                         <NotificationSettings />
                       </LazyRoute>
+                    </RouteErrorBoundary>
+                  }
+                />
+                <Route
+                  path="/settings/privacy"
+                  element={
+                    <RouteErrorBoundary>
+                      <ProtectedRoute routeKey="/settings/privacy">
+                        <LazyRoute>
+                          <PrivacySettings />
+                        </LazyRoute>
+                      </ProtectedRoute>
                     </RouteErrorBoundary>
                   }
                 />

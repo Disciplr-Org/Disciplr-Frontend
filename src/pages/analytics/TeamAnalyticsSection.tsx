@@ -8,6 +8,8 @@ import { formatUsdc } from '../../utils/format'
 import type { DateRangeResult } from '../analyticsValidation'
 import { Card, ChartSummary, ChartTitle, SectionTitle } from './AnalyticsPrimitives'
 import { AnalyticsCharts, type AnalyticsChartProps } from './chartsIsland'
+import { useT } from '../../i18n'
+import { formatCurrency, formatNumber, formatPercent } from '../../utils/format'
 
 function InlineAlert({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
@@ -31,6 +33,26 @@ export function TeamAnalyticsSection({
   dateRange: DateRangeResult
   isDemo: boolean
 }) {
+  const t = useT()
+  const orgSummary = [
+    { label: t('analytics.team.totalMembers'), value: formatNumber(12) },
+    { label: t('analytics.team.teamSuccessRate'), value: formatPercent(81) },
+    {
+      label: t('analytics.team.totalCapital'),
+      value: t('analytics.vaultAnalytics.amountValue', {
+        amount: formatCurrency(48200),
+      }),
+    },
+    { label: t('analytics.team.activeVaults'), value: formatNumber(23) },
+    {
+      label: t('analytics.team.topPerformer'),
+      value: t('analytics.team.topPerformerValue', {
+        name: 'Alice',
+        rate: formatPercent(94),
+      }),
+    },
+  ]
+
   const {
     unavailableReason,
     analytics,
@@ -57,6 +79,8 @@ export function TeamAnalyticsSection({
     <div className="analytics-section analytics-section--tight">
       <SectionTitle>Team &amp; Organization Analytics</SectionTitle>
 
+          <div className="enterprise-banner-title">{t('analytics.team.bannerTitle')}</div>
+          <div className="enterprise-banner-text">{t('analytics.team.bannerText')}</div>
       {unavailableReason ? (
         <Card className="analytics-team-empty">
           <div role="status">{unavailableReason}</div>
