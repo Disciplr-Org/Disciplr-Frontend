@@ -116,17 +116,42 @@ export type ValidationDecisionOutcome = {
   error?: string;
 };
 
+export type QueueStatus = 'idle' | 'loading' | 'ready' | 'error';
+
 type QueueLoadOptions = { force?: boolean };
+
+const QUEUE_LOAD_ERROR_MESSAGE =
+  'Unable to load the verifier queue. Please try again.';
 
 type VerifierStoreType = {
   pendingValidations: ValidationTask[];
   validationHistory: ValidationTask[];
+  queueStatus: QueueStatus;
+  queueError: string | null;
   approveValidation: (id: string, notes?: string) => void | Promise<void>;
   rejectValidation: (id: string, notes?: string) => void | Promise<void>;
   batchApprove: (ids: string[], notes?: string) => void | Promise<ValidationDecisionOutcome[]>;
   batchReject: (ids: string[], notes?: string) => void | Promise<ValidationDecisionOutcome[]>;
   loadQueue: (options?: QueueLoadOptions) => Promise<void>;
 };
+
+export function getInitialVerifierQueueState(): Pick<
+  VerifierStoreType,
+  'pendingValidations' | 'queueStatus' | 'queueError'
+> {
+  if (isApiEnabled()) {
+    return {
+      pendingValidations: [],
+      queueStatus: 'idle',
+      queueError: null,
+    };
+  }
+  return {
+    pendingValidations: initialPending,
+    queueStatus: 'ready',
+    queueError: null,
+  };
+}
 
 // Mock initial data lives in src/fixtures/validations.ts (imported at top).
 
@@ -245,7 +270,7 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
   };
 
   return {
-    pendingValidations: initialPending,
+    ...getInitialVerifierQueueState(),
     validationHistory: initialHistory,
 
     approveValidation: (id, notes) => {
@@ -287,14 +312,28 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
     },
 
     loadQueue: async (options) => {
-      if (!isApiEnabled()) return;
+      if (!isApiEnabled()) {
+        if (get().queueStatus !== 'ready' || get().queueError !== null) {
+          set({ queueStatus: 'ready', queueError: null });
+        }
+        return;
+      }
+      set((state) => ({
+        pendingValidations:
+          state.queueStatus === 'idle' || state.pendingValidations === initialPending
+            ? []
+            : state.pendingValidations,
+        queueStatus: 'loading',
+        queueError: null,
+      }));
       try {
         const tasks = await listPendingValidations(options);
-        set({ pendingValidations: tasks });
+        set({ pendingValidations: tasks, queueStatus: 'ready', queueError: null });
       } catch (error) {
         logger.warn('[useVerifierStore] Unable to load verifier queue from API.', {
           error: errorMessage(error),
         });
+        set({ queueStatus: 'error', queueError: QUEUE_LOAD_ERROR_MESSAGE });
       }
     },
   };

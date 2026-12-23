@@ -5,6 +5,7 @@ import { Text } from '../components/Text';
 import { useVerifierStore } from '../Zustand/Store';
 import { ConfirmationModal } from '../components/ConfirmationModal';
 import { SafeLink } from '../components/SafeLink';
+import { Skeleton } from '../components/Skeleton';
 import { isCriteriaGateOpen } from '../utils/criteriaGate';
 import { classifyEvidenceUrl, EVIDENCE_BADGE_COLORS } from '../utils/evidenceKind';
 import { clearNotesDraft, readNotesDraft, writeNotesDraft } from '../utils/notesDraft';
@@ -77,6 +78,8 @@ export default function ValidationDetail() {
   const now = useCurrentTime();
   
   const pendingValidations = useVerifierStore((state) => state.pendingValidations);
+  const queueStatus = useVerifierStore((state) => state.queueStatus) ?? 'ready';
+  const queueError = useVerifierStore((state) => state.queueError) ?? null;
   const approveValidation = useVerifierStore((state) => state.approveValidation);
   const rejectValidation = useVerifierStore((state) => state.rejectValidation);
   const loadQueue = useVerifierStore((state) => state.loadQueue);
@@ -118,6 +121,55 @@ export default function ValidationDetail() {
   }, [task?.id]);
 
   if (!task || !task.id) {
+    if (queueStatus === 'idle' || queueStatus === 'loading') {
+      return (
+        <div className="flex flex-col gap-6 p-6" aria-label="Loading validation details">
+          <Skeleton height={32} width="40%" ariaLabel="Loading validation header" />
+          <Skeleton height={180} width="100%" ariaLabel="Loading validation summary" />
+          <Skeleton height={160} width="100%" ariaLabel="Loading validation evidence" />
+        </div>
+      );
+    }
+
+    if (queueStatus === 'error') {
+      return (
+        <div className="p-12 flex flex-col items-center gap-4">
+          <div
+            role="alert"
+            className="w-full max-w-lg p-4 rounded-lg flex flex-wrap items-center justify-between gap-3 text-sm font-medium"
+            style={{
+              background: 'var(--danger-transparent, rgba(239, 68, 68, 0.1))',
+              color: 'var(--danger, #ef4444)',
+              border: '1px solid var(--danger, #ef4444)',
+            }}
+          >
+            <span>{queueError ?? 'Unable to load the verifier queue. Please try again.'}</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof loadQueue === 'function') void loadQueue({ force: true });
+              }}
+              className="px-3 py-1.5 rounded text-sm font-medium transition cursor-pointer"
+              style={{
+                background: 'var(--danger, #ef4444)',
+                color: 'white',
+                border: 'none',
+              }}
+            >
+              Retry
+            </button>
+          </div>
+          <button
+            onClick={() => navigate('/verifier/queue')}
+            className="px-6 py-2 rounded transition font-medium"
+            style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
+          >
+            Return to Queue
+          </button>
+        </div>
+      );
+    }
+
     return (
       <div className="p-12 text-center flex flex-col items-center gap-4">
         <Text role="display" as="h2">Validation Not Found</Text>
