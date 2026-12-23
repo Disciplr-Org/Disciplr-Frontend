@@ -1,42 +1,24 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { Text } from "../components/Text";
 import { Field } from "../components/Field";
-import {
-  exceedsBalance,
-  hasCreateVaultErrors,
-  validateCreateVault,
-} from "../utils/vaultValidation";
-import { EvidenceUpload } from "../components/EvidenceUpload";
+import { exceedsBalance, validateCreateVault } from "../utils/vaultValidation";
 import { CreateVaultReview } from "../components/CreateVaultReview";
 import { Modal } from "../components/Modal";
-import {
-  AmountDeadlineSection,
-  DestinationsSection,
-  MilestonesSection,
-  VerifierSection,
-} from "../components/CreateVaultSections";
+import { Basics } from "../components/createVault/Basics";
+import { Destinations } from "../components/createVault/Destinations";
+import { Verifier } from "../components/createVault/Verifier";
+import { Milestones } from "../components/createVault/Milestones";
+import { DraftBanner } from "../components/createVault/DraftBanner";
 import { useCreateVaultForm } from "../hooks/useCreateVaultForm";
-import { logger } from "../utils/logger";
+import { useCreateVaultSubmit } from "../hooks/useCreateVaultSubmit";
 import { useWallet } from "../context/WalletContext";
 import {
   computeFutureDeadline,
   getPresetDays,
   getPresetLabel,
 } from "../utils/deadlinePresets";
-import { toUtcIso } from "../utils/format";
-import {
-  createVault,
-  CreateIntegrityError,
-  findRecentVaultByCreator,
-} from "../services/vaultService";
-import { ApiError, classifyCreateError, isApiEnabled } from "../services/api";
-import { normalizeEvidenceUrl } from "../utils/url";
-import { isNetworkMismatch, APP_EXPECTED_NETWORK } from "../utils/networkMismatch";
-import { isValidStellarAddress } from "../utils/stellarAddress";
-import { useToastStore } from "../Zustand/toastStore";
-import type { Vault } from "../types/vault";
-import { clearDraft } from "../utils/createVaultDraft";
+import { isApiEnabled } from "../services/api";
 import {
   deleteUserTemplate,
   loadAllTemplates,
@@ -92,15 +74,36 @@ export default function CreateVault() {
     moveMilestone,
     submit: handleSubmit,
   } = useCreateVaultForm(submissionUncertain);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const isSubmittingRef = useRef(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [validationMessages, setValidationMessages] = useState<string[]>([]);
-  const [reconciliationState, setReconciliationState] = useState<
-    "checking" | "not-found" | "failed" | "ambiguous" | "disconnected" | null
-  >(null);
-  const [matchingVaults, setMatchingVaults] = useState<Vault[]>([]);
-  const [integrityError, setIntegrityError] = useState<CreateIntegrityError | null>(null);
+  const {
+    submit: handleConfirm,
+    isSubmitting,
+    error: submitError,
+    validationMessages,
+    reconciliationState,
+    matchingVaults,
+    integrityError,
+    checkAgain: handleCheckAgain,
+    backToEdit: handleBackToEdit,
+    canCheckAgain,
+  } = useCreateVaultSubmit({
+    address,
+    network,
+    balance,
+    balanceStatus,
+    name,
+    amount,
+    deadline,
+    successAddress,
+    failureAddress,
+    verifierAddress,
+    milestones,
+    evidenceUrl,
+    submissionUncertain,
+    setSubmissionUncertain,
+    setErrors,
+    setShowReview,
+    navigate,
+  });
   const [templates, setTemplates] = useState<VaultTemplate[]>([]);
   const [templateError, setTemplateError] = useState<string | null>(null);
   const [showTemplatesModal, setShowTemplatesModal] = useState(false);
@@ -108,20 +111,6 @@ export default function CreateVault() {
   const [templateNameInput, setTemplateNameInput] = useState("");
   const [renamingTemplateId, setRenamingTemplateId] = useState<string | null>(null);
   const [renameTemplateInput, setRenameTemplateInput] = useState("");
-  const addressRef = useRef(address);
-  const reconciliationControllerRef = useRef<AbortController | null>(null);
-  const uncertainCreateRef = useRef<{
-    creator: string;
-    name: string;
-    amount: number;
-    since: number;
-  } | null>(null);
-  addressRef.current = address;
-
-  useEffect(() => {
-    if (!address) reconciliationControllerRef.current?.abort();
-    return () => reconciliationControllerRef.current?.abort();
-  }, [address]);
 
   const handleApplyTemplate = (template: VaultTemplate) => {
     const preset = template.deadlinePreset ?? null;
@@ -218,237 +207,6 @@ export default function CreateVault() {
     ),
   ];
   const allErrorEntries = [...errorEntries, ...milestoneErrorEntries];
-
-  const reconcileCreate = async (pendingCreate: {
-    creator: string;
-    name: string;
-    amount: number;
-    since: number;
-  }) => {
-    reconciliationControllerRef.current?.abort();
-    const controller = new AbortController();
-    reconciliationControllerRef.current = controller;
-    isSubmittingRef.current = true;
-    setIsSubmitting(true);
-    setReconciliationState("checking");
-    setMatchingVaults([]);
-    setSubmitError("Checking whether your vault was created...");
-
-    try {
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        if (addressRef.current !== pendingCreate.creator) {
-          setReconciliationState("disconnected");
-          setSubmitError("Your wallet disconnected. Reconnect it, then check again.");
-          return;
-        }
-
-        const matches = await findRecentVaultByCreator({
-          ...pendingCreate,
-          signal: controller.signal,
-        });
-
-        if (controller.signal.aborted || addressRef.current !== pendingCreate.creator) {
-          setReconciliationState("disconnected");
-          setSubmitError("Your wallet disconnected. Reconnect it, then check again.");
-          return;
-        }
-        if (matches.length === 1) {
-          useToastStore.getState().push({
-            message: "Your vault was created.",
-            variant: "success",
-          });
-          setSubmissionUncertain(false);
-          // The vault exists, so this wallet's draft is done with.
-          clearDraft(pendingCreate.creator);
-          navigate(`/vaults/${matches[0].id}`);
-          return;
-        }
-        if (matches.length > 1) {
-          setMatchingVaults(matches);
-          setReconciliationState("ambiguous");
-          setSubmitError(
-            "More than one matching vault was found. Choose the vault you created before taking any further action.",
-          );
-          return;
-        }
-
-        if (attempt === 0) {
-          await new Promise<void>((resolve, reject) => {
-            if (controller.signal.aborted) {
-              reject(new DOMException("Reconciliation aborted.", "AbortError"));
-              return;
-            }
-            const timer = window.setTimeout(() => {
-              controller.signal.removeEventListener("abort", onAbort);
-              resolve();
-            }, 250);
-            const onAbort = () => {
-              window.clearTimeout(timer);
-              reject(new DOMException("Reconciliation aborted.", "AbortError"));
-            };
-            controller.signal.addEventListener("abort", onAbort, { once: true });
-          });
-        }
-      }
-
-      setSubmissionUncertain(false);
-      setReconciliationState("not-found");
-      setSubmitError("No matching vault was found. You can safely try again.");
-    } catch {
-      const disconnected =
-        controller.signal.aborted || addressRef.current !== pendingCreate.creator;
-      logger.error("Vault creation reconciliation failed");
-      setReconciliationState(disconnected ? "disconnected" : "failed");
-      setSubmitError(
-        disconnected
-          ? "Your wallet disconnected. Reconnect it, then check again."
-          : "We couldn't check whether your vault was created. Check again before retrying.",
-      );
-    } finally {
-      if (reconciliationControllerRef.current === controller) {
-        reconciliationControllerRef.current = null;
-      }
-      isSubmittingRef.current = false;
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleConfirm = async () => {
-    if (isSubmittingRef.current || submissionUncertain) return;
-
-    if (!address || !isValidStellarAddress(address)) {
-      setSubmitError("Wallet account unavailable. Please reconnect your wallet.");
-      return;
-    }
-
-    if (!network || isNetworkMismatch(network)) {
-      setSubmitError(`Wallet network unavailable or incorrect. Please switch to ${APP_EXPECTED_NETWORK}.`);
-      return;
-    }
-
-    const nextErrors = validateCreateVault({
-      name,
-      amount,
-      deadline,
-      successAddress,
-      failureAddress,
-      verifierAddress,
-      milestones,
-    }, new Date(), address);
-    if (hasCreateVaultErrors(nextErrors)) {
-      setErrors(nextErrors);
-      setShowReview(false);
-      return;
-    }
-
-    if (balanceStatus === 'success' && exceedsBalance(amount, balance)) {
-      setSubmitError("Amount exceeds your available USDC balance.");
-      return;
-    }
-
-    isSubmittingRef.current = true;
-    setIsSubmitting(true);
-    setSubmitError(null);
-    setValidationMessages([]);
-    setReconciliationState(null);
-    setMatchingVaults([]);
-
-    const normalizedEvidence = evidenceUrl
-      ? normalizeEvidenceUrl(evidenceUrl) ?? undefined
-      : undefined;
-    const apiEnabled = isApiEnabled();
-    const pendingCreate = {
-      creator: address,
-      name: name.trim(),
-      amount: Number(amount),
-      since: Date.now(),
-    };
-
-    try {
-      const newVault = await createVault({
-        name: name.trim(),
-        amount: Number(amount),
-        currency: "USDC",
-        deadline: toUtcIso(deadline),
-        creatorAddress: address,
-        verifierAddress: verifierAddress.trim(),
-        successAddress,
-        failureAddress,
-        milestones: milestones.map(({ title, criteria }, index) => ({
-          title,
-          description: criteria,
-          criteria,
-          ...(index === 0 && !apiEnabled && normalizedEvidence
-            ? { evidenceUrl: normalizedEvidence }
-            : {}),
-        })),
-      });
-      
-      if (!newVault || !newVault.id) {
-        throw new Error("Malformed response from server.");
-      }
-
-      // The vault exists, so this wallet's draft is done with. An unknown
-      // outcome (below) keeps it: the user may need to retry after checking.
-      clearDraft(address);
-      isSubmittingRef.current = false;
-      setIsSubmitting(false);
-      navigate(`/vaults/${newVault.id}`);
-    } catch (err) {
-      if (err instanceof CreateIntegrityError) {
-        // Post-creation integrity check failed: do not navigate silently.
-        // Don't log full addresses in the integrity error.
-        logger.error("Vault creation integrity mismatch detected");
-        setIntegrityError(err);
-        isSubmittingRef.current = false;
-        setIsSubmitting(false);
-        return;
-      }
-
-      if (
-        err instanceof ApiError &&
-        classifyCreateError(err) === "rejected"
-      ) {
-        const apiError = err;
-        logger.warn("Vault creation was rejected by the API");
-        setValidationMessages(
-          [apiError.serverError, ...apiError.details].filter(
-            (message): message is string => Boolean(message),
-          ),
-        );
-        setSubmitError(
-          apiError.details.length > 0 ? null : apiError.serverError ?? "Vault creation was rejected.",
-        );
-        setSubmissionUncertain(false);
-        setReconciliationState(null);
-        isSubmittingRef.current = false;
-        setIsSubmitting(false);
-        return;
-      }
-
-      logger.error("Vault creation outcome unknown");
-      uncertainCreateRef.current = pendingCreate;
-      setSubmissionUncertain(true);
-      setReconciliationState("checking");
-      await reconcileCreate(pendingCreate);
-    }
-  };
-
-  const handleBackToEdit = () => {
-    setShowReview(false);
-    setSubmitError(null);
-    setValidationMessages([]);
-  };
-
-  const handleCheckAgain = () => {
-    if (
-      !address ||
-      address !== uncertainCreateRef.current?.creator ||
-      !uncertainCreateRef.current ||
-      isSubmittingRef.current
-    ) return;
-    void reconcileCreate(uncertainCreateRef.current);
-  };
 
   return (
     <div>
@@ -551,7 +309,7 @@ export default function CreateVault() {
           validationMessages={validationMessages}
           reconciliationState={reconciliationState}
           matchingVaults={matchingVaults}
-          canCheckAgain={Boolean(address && address === uncertainCreateRef.current?.creator)}
+          canCheckAgain={canCheckAgain}
           onBack={handleBackToEdit}
           onConfirm={handleConfirm}
           onCheckAgain={handleCheckAgain}
@@ -594,85 +352,12 @@ export default function CreateVault() {
             </div>
           )}
 
-          {prefill && (
-            <div
-              role="status"
-              style={{
-                border: "1px solid var(--border)",
-                borderRadius: "var(--radius)",
-                padding: "0.75rem",
-                background: "var(--surface)",
-                marginBottom: "1rem",
-                maxWidth: 400,
-              }}
-            >
-              <Text role="caption" as="p" style={{ margin: 0 }}>
-                Duplicating {prefill.sourceVaultName ?? "an existing vault"}.
-                Amount and destination addresses are prefilled; choose a fresh
-                deadline for this new vault.
-              </Text>
-            </div>
-          )}
-
-          {draftOffer && (
-            <div
-              role="status"
-              data-testid="create-vault-draft-banner"
-              style={{
-                border: "1px solid var(--accent)",
-                borderRadius: "var(--radius)",
-                padding: "0.75rem",
-                background: "var(--surface)",
-                marginBottom: "1rem",
-                maxWidth: 400,
-                display: "flex",
-                flexDirection: "column",
-                gap: "0.75rem",
-              }}
-            >
-              <Text role="caption" as="p" style={{ margin: 0 }}>
-                Restore draft from{" "}
-                {new Date(draftOffer.savedAt).toLocaleString()}?
-              </Text>
-              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  onClick={handleRestoreDraft}
-                  style={{
-                    padding: "0.5rem 1rem",
-                    border: "none",
-                    borderRadius: "var(--radius)",
-                    background: "var(--accent)",
-                    color: "var(--bg)",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                    minHeight: "44px",
-                  }}
-                >
-                  <Text role="caption" as="span">
-                    Restore
-                  </Text>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDiscardDraft}
-                  style={{
-                    padding: "0.5rem 1rem",
-                    border: "1px solid var(--border)",
-                    borderRadius: "var(--radius)",
-                    background: "transparent",
-                    color: "var(--text)",
-                    cursor: "pointer",
-                    minHeight: "44px",
-                  }}
-                >
-                  <Text role="caption" as="span">
-                    Discard
-                  </Text>
-                </button>
-              </div>
-            </div>
-          )}
+          <DraftBanner
+            prefill={prefill}
+            draftOffer={draftOffer}
+            onRestoreDraft={handleRestoreDraft}
+            onDiscardDraft={handleDiscardDraft}
+          />
 
           <div
             style={{
@@ -1062,22 +747,14 @@ export default function CreateVault() {
               maxWidth: 400,
             }}
           >
-            <Field
-              ref={nameRef}
-              id="create-vault-name"
-              label="Vault name"
-              type="text"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
+            <Basics
+              name={name}
+              nameError={errors.name}
+              nameRef={nameRef}
+              onNameChange={(value) => {
+                setName(value);
                 setErrors((current) => ({ ...current, name: undefined }));
               }}
-              placeholder="Website redesign"
-              maxLength={80}
-              error={errors.name}
-              required
-            />
-            <AmountDeadlineSection
               amount={amount}
               amountError={errors.amount}
               amountRef={amountRef}
@@ -1102,7 +779,7 @@ export default function CreateVault() {
                 setErrors((current) => ({ ...current, deadline: undefined }));
               }}
             />
-            <DestinationsSection
+            <Destinations
               successAddress={successAddress}
               failureAddress={failureAddress}
               successAddressRef={successAddressRef}
@@ -1117,7 +794,7 @@ export default function CreateVault() {
                 setErrors((current) => ({ ...current, failureAddress: undefined }));
               }}
             />
-            <VerifierSection
+            <Verifier
               verifierAddress={verifierAddress}
               verifierAddressRef={verifierAddressRef}
               error={errors.verifierAddress}
@@ -1126,27 +803,19 @@ export default function CreateVault() {
                 setErrors((current) => ({ ...current, verifierAddress: undefined }));
               }}
             />
-            <MilestonesSection
+            <Milestones
               milestones={milestones}
-              errors={errors.milestones}
-              titleRefs={milestoneTitleRefs}
-              criteriaRefs={milestoneCriteriaRefs}
-              onUpdate={updateMilestone}
-              onMove={moveMilestone}
-              onRemove={removeMilestone}
-              onAdd={addMilestone}
+              milestoneErrors={errors.milestones}
+              milestoneTitleRefs={milestoneTitleRefs}
+              milestoneCriteriaRefs={milestoneCriteriaRefs}
+              onMilestoneUpdate={updateMilestone}
+              onMilestoneMove={moveMilestone}
+              onMilestoneRemove={removeMilestone}
+              onMilestoneAdd={addMilestone}
+              evidenceUrl={evidenceUrl ?? ""}
+              onEvidenceChange={setEvidenceUrl}
+              showApiEvidenceNote={isApiEnabled()}
             />
-            <EvidenceUpload value={evidenceUrl ?? ""} onChange={setEvidenceUrl} />
-            {isApiEnabled() && (
-              <Text
-                role="caption"
-                as="p"
-                data-testid="evidence-api-note"
-                style={{ color: "var(--muted)", margin: 0 }}
-              >
-                Evidence links aren't saved by the API yet
-              </Text>
-            )}
             <button
               type="submit"
               style={{
