@@ -35,7 +35,7 @@ export const VAULT_ACTION_CONFIG: Record<VaultAction, VaultActionModalConfig> =
     cancel_vault: {
       title: "Cancel Vault",
       message:
-        "Are you sure you want to cancel this vault? Funds will be redirected to the failure destination address. This action cannot be undone.",
+        "Are you sure you want to cancel this vault? Any locked funds are returned to you as the vault creator. This action cannot be undone.",
       confirmLabel: "Cancel Vault",
     },
   };

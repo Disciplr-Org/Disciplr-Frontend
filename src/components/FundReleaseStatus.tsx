@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Clock3, Loader2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock3, Loader2, RotateCcw } from 'lucide-react';
 import { useWallet } from '../context/WalletContext';
 import type { WalletNetwork } from '../context/WalletContext';
 import { Text } from './Text';
@@ -14,7 +14,7 @@ import {
 import { formatDateTime, formatUsdc } from '../utils/format';
 import './FundReleaseStatus.css';
 
-export type FundReleaseOutcome = 'released' | 'redirected' | 'pending';
+export type FundReleaseOutcome = 'released' | 'redirected' | 'returned' | 'pending';
 
 export interface SettlementTransaction {
   hash?: string;
@@ -79,7 +79,7 @@ function formatTimestamp(timestamp?: string): string {
 function checkInvariants(outcome: FundReleaseOutcome, transaction?: SettlementTransaction): Error | null {
   const hasTx = !!(transaction?.hash || transaction?.timestamp);
 
-  if ((outcome === 'released' || outcome === 'redirected') && !hasTx) {
+  if ((outcome === 'released' || outcome === 'redirected' || outcome === 'returned') && !hasTx) {
     return new Error(`Settlement transaction details are required for ${outcome} funds.`);
   }
 
@@ -100,6 +100,11 @@ const OUTCOME_COPY = {
     title: 'Funds redirected',
     description: 'USDC was redirected to the failure destination.',
     icon: AlertTriangle,
+  },
+  returned: {
+    title: 'Funds returned',
+    description: 'The vault was cancelled and USDC was returned to the creator.',
+    icon: RotateCcw,
   },
   pending: {
     title: 'Settlement pending',

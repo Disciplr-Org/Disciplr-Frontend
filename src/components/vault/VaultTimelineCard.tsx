@@ -53,6 +53,11 @@ export function VaultTimelineCard({ vault, isActive }: VaultTimelineCardProps) {
         <Text role="caption" as="span" className="vault-timeline__muted">
           Created {formatDate(vault.createdAt)}
         </Text>
+        {vault.cancelledAt ? (
+          <Text role="caption" as="span" className="vault-timeline__muted">
+            Cancelled {formatDate(vault.cancelledAt)}
+          </Text>
+        ) : null}
         {isActive ? (
           <CountdownDeadline deadline={vault.deadline} />
         ) : (

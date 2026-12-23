@@ -84,6 +84,8 @@ export interface Vault {
   contractAddress: string;
   milestones: Milestone[];
   transactions: VaultTransaction[];
+  /** Set by the API once a vault is cancelled by its creator. */
+  cancelledAt?: string;
 }
 
 /**

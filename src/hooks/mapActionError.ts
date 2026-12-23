@@ -12,6 +12,10 @@ export function mapActionError(err: unknown): string {
       return "Only the vault's verifier can do this.";
     }
     if (err.status === 409) {
+      const code = `${err.serverError ?? ""} ${err.message}`.toLowerCase();
+      if (code.includes("already_cancelled") || code.includes("already cancelled")) {
+        return "This vault has already been cancelled.";
+      }
       return "This vault is already settled or inactive.";
     }
   }
