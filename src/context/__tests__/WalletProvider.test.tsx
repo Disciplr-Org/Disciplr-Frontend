@@ -56,6 +56,13 @@ const horizon = vi.hoisted(() => ({
   fetchUsdcBalance: vi.fn(),
 }));
 
+const authSession = vi.hoisted(() => ({
+  signIn: vi.fn().mockResolvedValue(undefined),
+  signOut: vi.fn().mockResolvedValue(undefined),
+  clearTokens: vi.fn(),
+}));
+
+
 vi.mock('@stellar/freighter-api', () => ({
   isAllowed: freighter.isAllowed,
   setAllowed: freighter.setAllowed,
@@ -68,6 +75,13 @@ vi.mock('@stellar/freighter-api', () => ({
 vi.mock('../../utils/horizon', () => ({
   fetchUsdcBalance: horizon.fetchUsdcBalance,
 }));
+
+vi.mock('../../services/authSession', () => ({
+  signIn: authSession.signIn,
+  signOut: authSession.signOut,
+  clearTokens: authSession.clearTokens,
+}));
+
 
 function TestConsumer() {
   const { address, network, status, sessionStatus, balance, connect, disconnect, connectDemo } =
@@ -198,6 +212,8 @@ describe('WalletProvider', () => {
     expect(screen.getByTestId('status').textContent).toBe('disconnected');
     expect(screen.getByTestId('address').textContent).toBe('none');
     expect(localStorage.getItem(WALLET_DISCONNECTED_KEY)).toBe('true');
+
+    expect(authSession.signOut).toHaveBeenCalled();
 
     await act(async () => {
       watcher.callback?.({ address: 'GLATE', network: 'PUBLIC', networkPassphrase: '' });
