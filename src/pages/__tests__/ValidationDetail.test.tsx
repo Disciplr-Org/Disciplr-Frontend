@@ -935,5 +935,72 @@ describe('ValidationDetail Page', () => {
         resolveAction!(true);
       });
     });
+
+    it('waits for queue load before showing "Validation Not Found" for an unknown ID', () => {
+      mockVaultId = 'v-unknown';
+      const mockLoadQueue = vi.fn();
+
+      mockStore({
+        pendingValidations: [],
+        queueStatus: 'loading',
+        queueError: null,
+        approveValidation: mockApproveValidation,
+        rejectValidation: mockRejectValidation,
+        loadQueue: mockLoadQueue,
+      });
+
+      const { rerender } = render(
+        <MemoryRouter initialEntries={['/verifier/queue/v-unknown']}>
+          <ValidationDetail />
+        </MemoryRouter>
+      );
+
+      expect(screen.getByLabelText(/loading validation details/i)).toBeInTheDocument();
+      expect(screen.queryByText('Validation Not Found')).not.toBeInTheDocument();
+
+      mockStore({
+        pendingValidations: [],
+        queueStatus: 'ready',
+        queueError: null,
+        approveValidation: mockApproveValidation,
+        rejectValidation: mockRejectValidation,
+        loadQueue: mockLoadQueue,
+      });
+
+      rerender(
+        <MemoryRouter initialEntries={['/verifier/queue/v-unknown']}>
+          <ValidationDetail />
+        </MemoryRouter>
+      );
+
+      expect(screen.getByText('Validation Not Found')).toBeInTheDocument();
+    });
+
+    it('shows error alert with Retry when queue load fails on ValidationDetail', () => {
+      mockVaultId = 'v-unknown';
+      const mockLoadQueue = vi.fn();
+
+      mockStore({
+        pendingValidations: [],
+        queueStatus: 'error',
+        queueError: 'Unable to load the verifier queue. Please try again.',
+        approveValidation: mockApproveValidation,
+        rejectValidation: mockRejectValidation,
+        loadQueue: mockLoadQueue,
+      });
+
+      render(
+        <MemoryRouter initialEntries={['/verifier/queue/v-unknown']}>
+          <ValidationDetail />
+        </MemoryRouter>
+      );
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('Unable to load the verifier queue. Please try again.');
+      expect(screen.queryByText('Validation Not Found')).not.toBeInTheDocument();
+
+      fireEvent.click(within(alert).getByRole('button', { name: /retry/i }));
+      expect(mockLoadQueue).toHaveBeenCalledWith({ force: true });
+    });
   });
 });
