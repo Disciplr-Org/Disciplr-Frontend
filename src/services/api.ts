@@ -518,6 +518,13 @@ async function request<T>(
   return body.data as T;
 }
 
+export function apiRequest<T>(
+  path: string,
+  init?: RequestInit & { timeoutMs?: number },
+): Promise<T> {
+  return request<T>(path, init);
+}
+
 const toTx = (a: ApiActivity): VaultTransaction => ({
   id: a.id,
   type: normalizeActivityType(a.type),
