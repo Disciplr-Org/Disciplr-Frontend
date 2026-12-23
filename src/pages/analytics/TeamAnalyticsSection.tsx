@@ -4,19 +4,13 @@ import Skeleton from '../../components/Skeleton'
 import type { AnalyticsSeriesColors } from '../analyticsTheme'
 import { Card, ChartSummary, ChartTitle, SectionTitle } from './AnalyticsPrimitives'
 import { AnalyticsCharts, type AnalyticsChartProps } from './chartsIsland'
+import { useT } from '../../i18n'
+import { formatCurrency, formatNumber, formatPercent } from '../../utils/format'
 
 const TEAM_MEMBERS = [
   { name: 'Alice', score: 94, vaults: 8 },
   { name: 'Bob', score: 78, vaults: 5 },
   { name: 'Carol', score: 88, vaults: 6 },
-]
-
-const ORG_SUMMARY = [
-  { label: 'Total Members', value: '12' },
-  { label: 'Team Success Rate', value: '81%' },
-  { label: 'Total Capital Locked', value: '$48,200 USDC' },
-  { label: 'Active Vaults', value: '23' },
-  { label: 'Top Performer', value: 'Alice (94%)' },
 ]
 
 export function TeamAnalyticsSection({
@@ -26,22 +20,39 @@ export function TeamAnalyticsSection({
   chartProps: AnalyticsChartProps
   seriesColors: AnalyticsSeriesColors
 }) {
+  const t = useT()
+  const orgSummary = [
+    { label: t('analytics.team.totalMembers'), value: formatNumber(12) },
+    { label: t('analytics.team.teamSuccessRate'), value: formatPercent(81) },
+    {
+      label: t('analytics.team.totalCapital'),
+      value: t('analytics.vaultAnalytics.amountValue', {
+        amount: formatCurrency(48200),
+      }),
+    },
+    { label: t('analytics.team.activeVaults'), value: formatNumber(23) },
+    {
+      label: t('analytics.team.topPerformer'),
+      value: t('analytics.team.topPerformerValue', {
+        name: 'Alice',
+        rate: formatPercent(94),
+      }),
+    },
+  ]
+
   return (
     <div className="analytics-section analytics-section--tight">
       <SectionTitle>
-        <span>Team &amp; Organization Analytics </span>
-        <span className="enterprise-badge">ENTERPRISE</span>
+        <span>{t('analytics.team.title')} </span>
+        <span className="enterprise-badge">{t('analytics.team.enterpriseBadge')}</span>
       </SectionTitle>
 
       {/* Upgrade banner */}
       <div className="enterprise-banner">
         <Crown size={22} color={seriesColors.warning} className="enterprise-crown" />
         <div className="enterprise-body">
-          <div className="enterprise-banner-title">Unlock Team Analytics with Enterprise</div>
-          <div className="enterprise-banner-text">
-            Monitor your entire organization's accountability performance, compare members, and
-            export team-wide reports.
-          </div>
+          <div className="enterprise-banner-title">{t('analytics.team.bannerTitle')}</div>
+          <div className="enterprise-banner-text">{t('analytics.team.bannerText')}</div>
         </div>
         <button
           onClick={() =>
@@ -49,7 +60,7 @@ export function TeamAnalyticsSection({
           }
           className="enterprise-upgrade-btn"
         >
-          Upgrade to Enterprise
+          {t('analytics.team.upgrade')}
         </button>
       </div>
 
@@ -59,8 +70,8 @@ export function TeamAnalyticsSection({
         <div className="enterprise-lock-overlay">
           <div className="enterprise-lock">
             <Lock size={28} color={seriesColors.warning} className="enterprise-lock-icon" />
-            <div className="enterprise-lock-title">Enterprise Feature</div>
-            <div className="enterprise-lock-text">Upgrade to view team data</div>
+            <div className="enterprise-lock-title">{t('analytics.team.lockTitle')}</div>
+            <div className="enterprise-lock-text">{t('analytics.team.lockText')}</div>
           </div>
         </div>
 
@@ -68,7 +79,7 @@ export function TeamAnalyticsSection({
         <Card className="analytics-card--dimmed" locked>
           <div className="member-head">
             <Users size={17} color="var(--muted)" />
-            <span className="member-head-label">Team Members</span>
+            <span className="member-head-label">{t('analytics.team.members')}</span>
           </div>
           {TEAM_MEMBERS.map((member, i) => (
             <div key={i} className="member-row">
@@ -77,8 +88,12 @@ export function TeamAnalyticsSection({
                 {member.name}
               </div>
               <div className="member-right">
-                <div className="member-score an-text-success">{member.score}%</div>
-                <div className="member-vaults">{member.vaults} vaults</div>
+                <div className="member-score an-text-success">
+                  {formatPercent(member.score)}
+                </div>
+                <div className="member-vaults">
+                  {t('analytics.team.vaultsCount', { count: member.vaults })}
+                </div>
               </div>
             </div>
           ))}
@@ -86,10 +101,8 @@ export function TeamAnalyticsSection({
 
         {/* Team Bar Chart */}
         <Card className="analytics-card--dimmed" locked>
-          <ChartTitle>Team Success Rate</ChartTitle>
-          <ChartSummary>
-            Locked enterprise preview bar chart showing example team member success rates.
-          </ChartSummary>
+          <ChartTitle>{t('analytics.team.successChart')}</ChartTitle>
+          <ChartSummary>{t('analytics.team.successChartSummary')}</ChartSummary>
           <Suspense fallback={<Skeleton height={160} data-testid="chart-skeleton" />}>
             <AnalyticsCharts section="team" {...chartProps} />
           </Suspense>
@@ -97,9 +110,9 @@ export function TeamAnalyticsSection({
 
         {/* Org Summary */}
         <Card className="analytics-card--dimmed" locked>
-          <ChartTitle>Organization Summary</ChartTitle>
+          <ChartTitle>{t('analytics.team.orgSummary')}</ChartTitle>
           <div className="org-summary">
-            {ORG_SUMMARY.map((item, i) => (
+            {orgSummary.map((item, i) => (
               <div key={i} className="org-row">
                 <span className="an-text-muted">{item.label}</span>
                 <span className="org-row-value">{item.value}</span>

@@ -4,7 +4,13 @@ import { downloadCsv, toCsv } from '../utils/csv'
 import type { AnalyticsRow } from '../utils/csv'
 import type { KpiMetrics } from '../utils/analyticsKpis'
 import { formatCurrency, formatPercentage } from '../utils/analyticsKpis'
-import { formatDate, formatUsdc } from '../utils/format'
+import {
+  formatCurrency as formatLocaleCurrency,
+  formatDate,
+  formatPercent,
+  formatUsdc,
+} from '../utils/format'
+import { useT, type TranslateFn } from '../i18n'
 import { logger } from '../utils/logger'
 
 type JsPDFInstance = InstanceType<typeof import('jspdf').default>
@@ -29,42 +35,55 @@ function drawReport(
   kpis: KpiMetrics,
   rangeLabel: string,
   filenameLabel: string,
+  t: TranslateFn,
 ) {
+  const amount = (value: number) =>
+    t('analytics.vaultAnalytics.amountValue', {
+      amount: formatLocaleCurrency(Math.round(value)),
+    })
+
   // Header bar
   doc.setFillColor(...ACCENT)
   doc.rect(0, 0, 210, 28, 'F')
   doc.setTextColor(255, 255, 255)
   doc.setFontSize(20)
   doc.setFont('helvetica', 'bold')
-  doc.text('Disciplr Analytics Report', 14, 18)
+  doc.text(t('analytics.pdf.title'), 14, 18)
 
   // Period & date
   doc.setFontSize(9)
   doc.setFont('helvetica', 'normal')
-  doc.text(`Period: ${rangeLabel}   •   Generated: ${formatDate(new Date())}`, 14, 24)
+  doc.text(
+    t('analytics.pdf.periodGenerated', {
+      range: rangeLabel,
+      date: formatDate(new Date()),
+    }),
+    14,
+    24,
+  )
 
   // Key metrics section
   doc.setTextColor(30, 45, 66)
   doc.setFontSize(13)
   doc.setFont('helvetica', 'bold')
-  doc.text('Key Metrics', 14, 42)
+  doc.text(t('analytics.pdf.keyMetrics'), 14, 42)
 
   const metrics: [string, string][] = [
-    ['Total Capital Locked', `${formatCurrency(kpis.totalCapital)} USDC`],
-    ['Success Rate', formatPercentage(kpis.averageSuccessRate)],
-    ['Total Milestones', `${kpis.totalMilestones}`],
-    ['Period', rangeLabel],
+    [t('analytics.pdf.totalCapitalLocked'), amount(kpis.totalCapital)],
+    [t('analytics.pdf.successRate'), formatPercentage(kpis.averageSuccessRate)],
+    [t('analytics.pdf.totalMilestones'), `${kpis.totalMilestones}`],
+    [t('analytics.pdf.periodLabel'), rangeLabel],
     [
-      'vs Previous Period (Capital)',
+      t('analytics.pdf.vsPrevCapital'),
       kpis.capitalDelta !== 0
         ? `${kpis.capitalDelta > 0 ? '+' : ''}${formatCurrency(kpis.capitalDelta)}`
-        : 'No prior data',
+        : t('analytics.pdf.noPriorData'),
     ],
     [
-      'vs Previous Period (Success)',
+      t('analytics.pdf.vsPrevSuccess'),
       kpis.successDelta !== 0
         ? `${kpis.successDelta > 0 ? '+' : ''}${formatPercentage(kpis.successDelta, 1)}`
-        : 'No prior data',
+        : t('analytics.pdf.noPriorData'),
     ],
   ]
 
@@ -89,18 +108,18 @@ function drawReport(
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(13)
   doc.setTextColor(30, 45, 66)
-  doc.text('Performance Data', 14, 106)
+  doc.text(t('analytics.pdf.performanceData'), 14, 106)
 
   // Table header
   doc.setFillColor(240, 250, 247)
   doc.rect(14, 112, 182, 9, 'F')
   doc.setFontSize(9)
   doc.setTextColor(0, 195, 137)
-  doc.text('PERIOD', 17, 118)
-  doc.text('SUCCESS %', 60, 118)
-  doc.text('FAILED %', 100, 118)
-  doc.text('CAPITAL (USDC)', 135, 118)
-  doc.text('MILESTONES', 175, 118)
+  doc.text(t('analytics.pdf.colPeriod'), 17, 118)
+  doc.text(t('analytics.pdf.colSuccess'), 60, 118)
+  doc.text(t('analytics.pdf.colFailed'), 100, 118)
+  doc.text(t('analytics.pdf.colCapital'), 135, 118)
+  doc.text(t('analytics.pdf.colMilestones'), 175, 118)
 
   // Table rows
   rows.forEach((row, i) => {
@@ -113,9 +132,9 @@ function drawReport(
     doc.setTextColor(30, 45, 66)
     doc.text(row.name, 17, y)
     doc.setTextColor(0, 155, 110)
-    doc.text(`${row.success}%`, 60, y)
+    doc.text(formatPercent(row.success), 60, y)
     doc.setTextColor(200, 60, 55)
-    doc.text(`${row.failed}%`, 100, y)
+    doc.text(formatPercent(row.failed), 100, y)
     doc.setTextColor(30, 45, 66)
     doc.text(`$${formatUsdc(row.capital)}`, 135, y)
     doc.text(`${row.milestones}`, 175, y)
@@ -129,12 +148,12 @@ function drawReport(
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(13)
   doc.setTextColor(30, 45, 66)
-  doc.text('Capital Flow Summary', 14, tableEnd + 12)
+  doc.text(t('analytics.pdf.capitalFlowSummary'), 14, tableEnd + 12)
 
   const flow: [string, string, readonly [number, number, number]][] = [
-    ['Released to Success Destinations', '$8,750 USDC', [0, 155, 110] as const],
-    ['Redirected on Failure', '$2,400 USDC', [200, 60, 55] as const],
-    ['Platform Fee (1%)', '$124 USDC', [100, 110, 130] as const],
+    [t('analytics.pdf.flowReleased'), amount(8750), [0, 155, 110] as const],
+    [t('analytics.pdf.flowRedirected'), amount(2400), [200, 60, 55] as const],
+    [t('analytics.pdf.flowFee'), amount(124), [100, 110, 130] as const],
   ]
 
   flow.forEach(([label, value, color], i) => {
@@ -154,8 +173,8 @@ function drawReport(
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(8)
   doc.setTextColor(150, 160, 175)
-  doc.text('Generated by Disciplr — Accountability on Stellar', 14, 288)
-  doc.text('Page 1 of 1', 185, 288)
+  doc.text(t('analytics.pdf.footer'), 14, 288)
+  doc.text(t('analytics.pdf.page'), 185, 288)
 
   doc.save(`disciplr-report-${filenameLabel}.pdf`)
 }
@@ -173,6 +192,7 @@ export function useAnalyticsExport({
   customFrom,
   customTo,
 }: UseAnalyticsExportOptions) {
+  const t = useT()
   const jsPDFRef = useRef<JsPDFConstructor | null>(null)
   const pdfExportInFlight = useRef(false)
   const [isExportLoading, setIsExportLoading] = useState(false)
@@ -206,7 +226,7 @@ export function useAnalyticsExport({
 
       const JsPDF = jsPDFRef.current
       const doc: JsPDFInstance = new JsPDF()
-      drawReport(doc, rows, kpis, rangeLabel, fileLabel)
+      drawReport(doc, rows, kpis, rangeLabel, fileLabel, t)
     } catch (err) {
       logger.error('Failed to load or run jsPDF', err)
       setExportError(ANALYTICS_EXPORT_ERROR)
@@ -214,7 +234,7 @@ export function useAnalyticsExport({
       pdfExportInFlight.current = false
       setIsExportLoading(false)
     }
-  }, [rows, kpis, rangeLabel, fileLabel])
+  }, [rows, kpis, rangeLabel, fileLabel, t])
 
   return { exportCsv, exportPdf, isExportLoading, exportError }
 }
