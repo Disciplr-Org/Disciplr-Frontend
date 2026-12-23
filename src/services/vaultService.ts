@@ -15,7 +15,7 @@ import type { ValidationTask } from "../Zustand/Store";
 import type { SubmitValidationInput } from "./api";
 import { MASTER_VAULTS } from "../fixtures/vaults";
 import { MASTER_ACTIVITY } from "../fixtures/transactions";
-import { initialPending } from "../fixtures/validations";
+import { initialPending, initialHistory } from "../fixtures/validations";
 import { cached, invalidate, type CacheOptions } from "./queryCache";
 import {
   isValidVaultRouteId,
@@ -34,13 +34,19 @@ import {
   apiValidateNextMilestone,
   apiFailVault,
   apiListPendingValidations,
+  apiListValidationHistory,
+  apiGetApprovalStatus,
+  apiApproveMilestone,
   apiSubmitValidation,
   apiListActivity,
   apiListTransactions,
   apiStats,
   buildVaultQuery,
   normalizeStatusValues,
+  type ApiMilestoneApprovalStatus,
   type ApiStats,
+  type ApproveMilestoneInput,
+  type ApproveMilestoneResult,
   type VaultFilter,
 } from "./api";
 import { getSession } from "../Zustand/sessionBoundary";
@@ -68,9 +74,18 @@ export function invalidateVaultCaches(id?: string): void {
 }
 
 export const PENDING_VALIDATIONS_CACHE_KEY = "validations:pending";
+export const VALIDATION_HISTORY_CACHE_PREFIX = "validations:history:";
 
 export function invalidatePendingValidationsCache(): void {
   invalidate(PENDING_VALIDATIONS_CACHE_KEY);
+}
+
+export function invalidateValidationHistoryCache(verifier?: string): void {
+  invalidate(
+    verifier
+      ? `${VALIDATION_HISTORY_CACHE_PREFIX}${verifier}`
+      : VALIDATION_HISTORY_CACHE_PREFIX,
+  );
 }
 
 export function listPendingValidations(options?: CacheOptions): Promise<ValidationTask[]> {
@@ -78,10 +93,71 @@ export function listPendingValidations(options?: CacheOptions): Promise<Validati
   return cached(PENDING_VALIDATIONS_CACHE_KEY, apiListPendingValidations, options);
 }
 
+/**
+ * Decision history for a verifier. API mode derives it from vaults + activity;
+ * offline mode keeps the fixture history.
+ */
+export function listValidationHistory(
+  verifier: string,
+  options?: CacheOptions,
+): Promise<ValidationTask[]> {
+  if (!isApiEnabled()) return Promise.resolve([...initialHistory]);
+  if (!verifier) return Promise.resolve([]);
+  return cached(
+    `${VALIDATION_HISTORY_CACHE_PREFIX}${verifier}`,
+    () => apiListValidationHistory(verifier),
+    options,
+  );
+}
+
 export async function submitValidation(input: SubmitValidationInput): Promise<void> {
   if (!isApiEnabled()) return;
   await apiSubmitValidation(input);
   invalidatePendingValidationsCache();
+}
+
+export const APPROVAL_STATUS_CACHE_PREFIX = "approval-status:";
+
+export function invalidateApprovalStatusCache(
+  vaultId?: string,
+  milestoneId?: string,
+): void {
+  if (vaultId && milestoneId) {
+    invalidate(`${APPROVAL_STATUS_CACHE_PREFIX}${vaultId}:${milestoneId}`);
+    return;
+  }
+  invalidate(APPROVAL_STATUS_CACHE_PREFIX);
+}
+
+/** Cached approval status for a milestone (short TTL). */
+export function getMilestoneApprovalStatus(
+  vaultId: string,
+  milestoneId: string,
+  options?: CacheOptions,
+): Promise<ApiMilestoneApprovalStatus> {
+  if (!isApiEnabled()) {
+    return Promise.resolve({
+      approvedCount: 0,
+      approvalThreshold: 1,
+      isApproved: false,
+      approvals: [],
+    });
+  }
+  return cached(
+    `${APPROVAL_STATUS_CACHE_PREFIX}${vaultId}:${milestoneId}`,
+    () => apiGetApprovalStatus(vaultId, milestoneId),
+    { staleMs: 5_000, maxAgeMs: 30_000, ...options },
+  );
+}
+
+export async function submitMilestoneApproval(
+  input: ApproveMilestoneInput,
+): Promise<ApproveMilestoneResult> {
+  if (!isApiEnabled()) return { alreadyApproved: false };
+  const result = await apiApproveMilestone(input);
+  invalidateApprovalStatusCache(input.vaultId, input.milestoneId);
+  invalidatePendingValidationsCache();
+  return result;
 }
 
 export { MASTER_VAULTS } from "../fixtures/vaults";
@@ -96,11 +172,13 @@ export type { Vault, VaultTransaction };
 // data that is specific to the VaultTransactions explorer view.
 export interface VaultActivityRecord {
   id: string;
-  type: "create" | "validate" | "release" | "redirect";
+  type: "create" | "validate" | "release" | "redirect" | "unknown";
   vaultId?: string;
   vault: string;
   amount: number;
-  fee: number;
+  amountExact?: string;
+  fee: number | null;
+  feeExact?: string;
   block: number;
   hash: string;
   status: "confirmed" | "pending" | "failed";

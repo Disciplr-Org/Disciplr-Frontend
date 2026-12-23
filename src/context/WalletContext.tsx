@@ -10,11 +10,15 @@ import {
     recordWalletTelemetry,
     classifyConnectError,
     resolveConnectTimeoutMs,
-    type ConnectErrorCode,
 } from '../utils/walletTelemetry';
 import { setDemoMode } from '../services/vaultService';
 import { resetDemoStore } from '../services/demoStore';
+import { useNotificationPreferences } from '../Zustand/notificationPreferences';
+import { useToastStore } from '../Zustand/toastStore';
 import { withTimeout, ConnectTimeoutError } from '../utils/withTimeout';
+import { env } from '../config/env';
+import { createCrossTabChannel, type CrossTabChannel, type CrossTabMessage } from '../utils/crossTab';
+import { addBreadcrumb } from '../utils/breadcrumbs';
 
 export type WalletNetwork = 'TESTNET' | 'PUBLIC';
 export type BalanceStatus = 'idle' | 'loading' | 'success' | 'no_trustline' | 'error';
@@ -222,12 +226,65 @@ export function WalletProvider({ children, adapter = defaultFreighterAdapter }: 
     const demoModeRef = useRef(state.isDemo);
     const lastKnownAddressRef = useRef<string | null>(demoModeRef.current ? DEMO_ADDRESS : null);
     const lastKnownNetworkRef = useRef<WalletNetwork | null>(demoModeRef.current ? DEMO_NETWORK : null);
+    const crossTabChannelRef = useRef<CrossTabChannel<CrossTabMessage> | null>(null);
+    const statusRef = useRef(state.status);
+    statusRef.current = state.status;
 
     // Keep vaultService demo routing synced with state.isDemo
     useEffect(() => {
         demoModeRef.current = state.isDemo;
         setDemoMode(state.isDemo);
     }, [state.isDemo]);
+
+    useEffect(() => {
+        if (
+            state.sessionStatus !== 'authenticated' ||
+            !state.address ||
+            state.isDemo
+        ) {
+            return;
+        }
+        let active = true;
+        void useNotificationPreferences.getState().syncFromServer(state.isDemo).then((result) => {
+            if (!active || !result.serverNewer) return;
+            const noticeKey = 'disciplr:notification-preferences:server-newer-notice';
+            try {
+                if (window.localStorage.getItem(noticeKey) === 'true') return;
+                useToastStore.getState().push({
+                    message: 'Notification preferences were updated from your account.',
+                    variant: 'info',
+                    idempotencyKey: noticeKey,
+                });
+                window.localStorage.setItem(noticeKey, 'true');
+            } catch (error) {
+                logger.warn('Unable to save notification preference sync notice state.', error);
+            }
+        }).catch((error: unknown) => {
+            if (active) logger.warn('Unable to sync notification preferences.', error);
+        });
+        return () => {
+            active = false;
+        };
+    }, [state.address, state.sessionStatus, state.isDemo]);
+
+    // Breadcrumbs (#1806): wallet connect/disconnect/error transitions.
+    // Only the event kind is recorded - never the address or network details.
+    const previousWalletStatusRef = useRef(state.status);
+    useEffect(() => {
+        const previous = previousWalletStatusRef.current;
+        previousWalletStatusRef.current = state.status;
+        if (previous === state.status) return;
+        if (state.status === 'connected') {
+            addBreadcrumb({
+                kind: 'wallet',
+                message: state.isDemo ? 'wallet connected (demo)' : 'wallet connected',
+            });
+        } else if (state.status === 'error') {
+            addBreadcrumb({ kind: 'wallet', message: 'wallet connection failed' });
+        } else if (state.status === 'disconnected' && previous === 'connected') {
+            addBreadcrumb({ kind: 'wallet', message: 'wallet disconnected' });
+        }
+    }, [state.status, state.isDemo]);
 
     const fetchNetworkAndBalance = useCallback(
         async (pubKey: string, providedSeq?: number, knownNetwork?: WalletNetwork) => {
@@ -398,7 +455,7 @@ export function WalletProvider({ children, adapter = defaultFreighterAdapter }: 
         const startedAt = Date.now();
         connectStartTsRef.current = startedAt;
         dispatch({ type: 'CONNECT_START' });
-        const timeoutMs = resolveConnectTimeoutMs(import.meta.env.VITE_WALLET_CONNECT_TIMEOUT_MS);
+        const timeoutMs = resolveConnectTimeoutMs(env.walletConnectTimeoutMs);
         let wasTimedOut = false;
 
         try {
@@ -561,7 +618,7 @@ export function WalletProvider({ children, adapter = defaultFreighterAdapter }: 
         });
     }, []);
 
-    const disconnect = useCallback(() => {
+    const performDisconnect = useCallback((broadcast: boolean) => {
         demoModeRef.current = false;
         setDemoMode(false);
         resetDemoStore();
@@ -579,7 +636,33 @@ export function WalletProvider({ children, adapter = defaultFreighterAdapter }: 
         lastKnownNetworkRef.current = null;
         void authSignOut();
         dispatch({ type: 'DISCONNECT' });
+        if (broadcast) {
+            crossTabChannelRef.current?.publish({ type: 'wallet:disconnected' });
+        }
     }, []);
+
+    const disconnect = useCallback(() => {
+        performDisconnect(true);
+    }, [performDisconnect]);
+
+    // Keep wallet state in sync across tabs. A remote disconnect is applied
+    // locally without re-broadcasting, so tabs can never ping-pong.
+    useEffect(() => {
+        const channel = createCrossTabChannel<CrossTabMessage>('wallet');
+        crossTabChannelRef.current = channel;
+        const unsubscribe = channel.subscribe((message) => {
+            if (message.type !== 'wallet:disconnected') return;
+            if (statusRef.current === 'disconnected') return;
+            performDisconnect(false);
+        });
+        return () => {
+            unsubscribe();
+            channel.close();
+            if (crossTabChannelRef.current === channel) {
+                crossTabChannelRef.current = null;
+            }
+        };
+    }, [performDisconnect]);
 
     // Demo mode: lets visitors without Freighter explore the app on testnet with a built-in account.
     const connectDemo = useCallback(() => {

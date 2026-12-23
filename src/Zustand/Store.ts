@@ -6,7 +6,12 @@ import {
   type SubmitValidationInput,
   type ValidationDecision,
 } from "../services/api";
-import { listPendingValidations, submitValidation } from "../services/vaultService";
+import {
+  getMilestoneApprovalStatus,
+  listPendingValidations,
+  submitMilestoneApproval,
+  submitValidation,
+} from "../services/vaultService";
 import { createSingleFlightRunner, type SingleFlightRunner } from "../utils/singleFlight";
 import { logger } from "../utils/logger";
 import { useToastStore } from "./toastStore";
@@ -122,6 +127,7 @@ export type ValidationTask = {
   vaultId?: string;
   milestoneId?: string;
   assignedVerifier?: string;
+  txHash?: string;
 };
 
 export type ValidationDecisionOutcome = {
@@ -130,6 +136,7 @@ export type ValidationDecisionOutcome = {
   error?: string;
   /** True when the decision was undone or cancelled before submission. */
   cancelled?: boolean;
+  info?: string;
 };
 
 /**
@@ -166,10 +173,16 @@ export type PendingDecision = {
 
 export type QueueStatus = 'idle' | 'loading' | 'ready' | 'error';
 
+const ALREADY_APPROVED_MESSAGE = 'You have already approved this milestone.';
+
+type SubmissionResult = { alreadyApproved?: boolean };
+
 type QueueLoadOptions = { force?: boolean };
 
 const QUEUE_LOAD_ERROR_MESSAGE =
   'Unable to load the verifier queue. Please try again.';
+
+export type HistoryStatus = 'idle' | 'loading' | 'ready' | 'error';
 
 type VerifierStoreType = {
   pendingValidations: ValidationTask[];
@@ -191,7 +204,11 @@ type VerifierStoreType = {
   resumeDecision: (decisionId: string) => void;
   queueStatus: QueueStatus;
   queueError: string | null;
+  historyStatus: HistoryStatus;
+  historyError: string | null;
+  approveValidation: (id: string, notes?: string) => void | Promise<void | string>;
   loadQueue: (options?: QueueLoadOptions) => Promise<void>;
+  loadHistory: (options?: QueueLoadOptions) => Promise<void>;
 };
 
 export function getInitialVerifierQueueState(): Pick<
@@ -214,12 +231,35 @@ export function getInitialVerifierQueueState(): Pick<
 
 // Mock initial data lives in src/fixtures/validations.ts (imported at top).
 
-const submissionRunners = new Map<string, SingleFlightRunner<[SubmitValidationInput], void>>();
+const submissionRunners = new Map<string, SingleFlightRunner<[SubmitValidationInput], SubmissionResult>>();
 
-function getSubmissionRunner(taskId: string): SingleFlightRunner<[SubmitValidationInput], void> {
+async function submitDecisionInput(input: SubmitValidationInput): Promise<SubmissionResult> {
+  if (input.decision === 'approve') {
+    let threshold = 1;
+    try {
+      const status = await getMilestoneApprovalStatus(input.vaultId, input.milestoneId);
+      threshold = status.approvalThreshold;
+    } catch {
+      // Fall back to the existing single-verifier validate path.
+      threshold = 1;
+    }
+    if (threshold > 1) {
+      const result = await submitMilestoneApproval({
+        vaultId: input.vaultId,
+        milestoneId: input.milestoneId,
+        verifier: input.verifier,
+      });
+      return { alreadyApproved: result.alreadyApproved };
+    }
+  }
+  await submitValidation(input);
+  return {};
+}
+
+function getSubmissionRunner(taskId: string): SingleFlightRunner<[SubmitValidationInput], SubmissionResult> {
   let runner = submissionRunners.get(taskId);
   if (!runner) {
-    runner = createSingleFlightRunner((input: SubmitValidationInput) => submitValidation(input));
+    runner = createSingleFlightRunner((input: SubmitValidationInput) => submitDecisionInput(input));
     submissionRunners.set(taskId, runner);
   }
   return runner;
@@ -254,6 +294,40 @@ function applyDecision(
     pendingValidations: state.pendingValidations.filter((task) => !targets.has(task.id)),
     validationHistory: [...moved.reverse(), ...state.validationHistory],
   };
+}
+
+function mergeHistory(
+  server: ValidationTask[],
+  local: ValidationTask[],
+): ValidationTask[] {
+  const remoteById = new Map(server.map((task) => [task.id, task]));
+  const seen = new Set<string>();
+  const merged: ValidationTask[] = [];
+
+  for (const task of local) {
+    if (seen.has(task.id)) continue;
+    seen.add(task.id);
+    const remote = remoteById.get(task.id);
+    merged.push(
+      remote
+        ? {
+            ...remote,
+            ...task,
+            notes: task.notes ?? remote.notes,
+            txHash: task.txHash ?? remote.txHash,
+            decidedAt: remote.decidedAt ?? task.decidedAt,
+          }
+        : task,
+    );
+  }
+
+  for (const task of server) {
+    if (seen.has(task.id)) continue;
+    seen.add(task.id);
+    merged.push(task);
+  }
+
+  return merged;
 }
 
 function rollbackDecision(
@@ -345,7 +419,7 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
     const outcomes = await Promise.all(
       entry.tasks.map(async (task): Promise<ValidationDecisionOutcome> => {
         try {
-          await getSubmissionRunner(task.id).run({
+          const result = await getSubmissionRunner(task.id).run({
             id: task.id,
             vaultId: task.vaultId ?? task.id,
             milestoneId: task.milestoneId ?? task.id,
@@ -353,7 +427,11 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
             notes: entry.notes,
             verifier: task.assignedVerifier,
           });
-          return { id: task.id, ok: true };
+          return {
+            id: task.id,
+            ok: true,
+            ...(result?.alreadyApproved ? { info: ALREADY_APPROVED_MESSAGE } : {}),
+          };
         } catch (error) {
           return { id: task.id, ok: false, error: errorMessage(error) };
         }
@@ -382,6 +460,7 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
     entry.resolve(
       entry.tasks.map((task) => ({ id: task.id, ok: false, error: reason, cancelled: true })),
     );
+    invalidateValidationHistoryCache(getSession().address ?? undefined);
   };
 
   const armEntry = (entry: PendingEntry) => {
@@ -410,6 +489,7 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
       },
     }));
   };
+        return outcomes.find((outcome) => outcome.info)?.info;
 
   const scheduleDecision = (
     ids: string[],
@@ -503,8 +583,12 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
 
   return {
     ...getInitialVerifierQueueState(),
-    validationHistory: initialHistory,
     pendingDecisions: {},
+    // In API mode the fixture history must never render, not even before the
+    // first load resolves. Offline fixture mode keeps it.
+    validationHistory: isApiEnabled() ? [] : initialHistory,
+    historyStatus: isApiEnabled() ? 'idle' : 'ready',
+    historyError: null,
 
     approveValidation: (id, notes) => single(id, 'approve', notes),
     rejectValidation: (id, notes) => single(id, 'reject', notes),
@@ -571,7 +655,51 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
         set({ queueStatus: 'error', queueError: QUEUE_LOAD_ERROR_MESSAGE });
       }
     },
+
+    loadHistory: async (options) => {
+      if (!isApiEnabled()) return;
+      const session = getSession();
+      const address = session.address;
+      const epoch = session.epoch;
+
+      if (!address) {
+        set({ validationHistory: [], historyStatus: 'ready', historyError: null });
+        return;
+      }
+
+      set({ historyStatus: 'loading', historyError: null });
+      try {
+        const server = await listValidationHistory(address, options);
+        const latest = getSession();
+        if (latest.address !== address || latest.epoch !== epoch) return;
+        set((state) => ({
+          validationHistory: mergeHistory(server, state.validationHistory),
+          historyStatus: 'ready',
+          historyError: null,
+        }));
+      } catch (error) {
+        const latest = getSession();
+        if (latest.address !== address || latest.epoch !== epoch) return;
+        logger.warn('[useVerifierStore] Unable to load validation history from API.', {
+          error: errorMessage(error),
+        });
+        set({ historyStatus: 'error', historyError: errorMessage(error) });
+      }
+    },
   };
+});
+
+// Clear verifier-scoped history whenever the connected wallet changes.
+let lastSessionAddress = getSession().address;
+subscribeSession((session) => {
+  if (session.address === lastSessionAddress) return;
+  lastSessionAddress = session.address;
+  if (!isApiEnabled()) return;
+  useVerifierStore.setState({
+    validationHistory: [],
+    historyStatus: 'idle',
+    historyError: null,
+  });
 });
 
 export * from "./notificationPreferences";

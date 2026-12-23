@@ -1,4 +1,5 @@
 import type { WalletNetwork } from '../context/WalletContext';
+import { env } from '../config/env';
 
 type NetworkLike = WalletNetwork | string | null | undefined;
 
@@ -9,7 +10,7 @@ export function resolveExpectedNetwork(value: NetworkLike): WalletNetwork {
 }
 
 export const APP_EXPECTED_NETWORK = resolveExpectedNetwork(
-  import.meta.env.VITE_DISCIPLR_NETWORK,
+  env.disciplrNetwork,
 );
 
 function isKnownNetwork(value: NetworkLike): value is WalletNetwork {
