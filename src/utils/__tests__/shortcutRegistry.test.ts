@@ -24,19 +24,19 @@ describe("shortcutRegistry", () => {
 
     registerShortcut({
       keys: "g d",
-      description: "Go to Dashboard",
+      descriptionKey: "shortcuts.goToDashboard",
       handler: vi.fn(),
     });
 
     registerShortcut({
       keys: "g v",
-      description: "Go to Vaults",
+      descriptionKey: "shortcuts.goToVaults",
       handler: vi.fn(),
     });
 
     registerShortcut({
       keys: "mod+k",
-      description: "Open command palette",
+      descriptionKey: "shortcuts.openCommandPalette",
       handler: vi.fn(),
     });
 
@@ -52,13 +52,13 @@ describe("shortcutRegistry", () => {
 
     registerShortcut({
       keys: "g d",
-      description: "Go to Dashboard",
+      descriptionKey: "shortcuts.goToDashboard",
       handler: vi.fn(),
     });
 
     registerShortcut({
       keys: "g d",
-      description: "Another Dashboard shortcut",
+      descriptionKey: "shortcuts.goToDashboard",
       handler: vi.fn(),
     });
 
@@ -71,7 +71,7 @@ describe("shortcutRegistry", () => {
     const handler = vi.fn();
     const unregister = registerShortcut({
       keys: "c",
-      description: "Create Vault",
+      descriptionKey: "shortcuts.createVault",
       handler,
     });
 
@@ -88,7 +88,7 @@ describe("shortcutRegistry", () => {
     const dashboardHandler = vi.fn();
     registerShortcut({
       keys: "g d",
-      description: "Go to Dashboard",
+      descriptionKey: "shortcuts.goToDashboard",
       handler: dashboardHandler,
     });
 
@@ -111,7 +111,7 @@ describe("shortcutRegistry", () => {
     const handler = vi.fn();
     registerShortcut({
       keys: "c",
-      description: "Create Vault",
+      descriptionKey: "shortcuts.createVault",
       handler,
     });
 
@@ -133,7 +133,7 @@ describe("shortcutRegistry", () => {
 
     registerShortcut({
       keys: "c",
-      description: "Create Vault",
+      descriptionKey: "shortcuts.createVault",
       handler,
       when: () => allowed,
     });
@@ -150,7 +150,7 @@ describe("shortcutRegistry", () => {
     const handler = vi.fn();
     registerShortcut({
       keys: "mod+k",
-      description: "Open command palette",
+      descriptionKey: "shortcuts.openCommandPalette",
       handler,
     });
 
@@ -170,19 +170,19 @@ describe("shortcutRegistry", () => {
   it("formats registered shortcuts for display in getRegisteredShortcuts", () => {
     registerShortcut({
       keys: "mod+k",
-      description: "Open command palette",
+      descriptionKey: "shortcuts.openCommandPalette",
       handler: vi.fn(),
     });
     registerShortcut({
       keys: "g v",
-      description: "Go to Vaults",
+      descriptionKey: "shortcuts.goToVaults",
       handler: vi.fn(),
     });
 
     const entries = getRegisteredShortcuts();
     expect(entries).toEqual([
-      { key: "Ctrl/⌘ K", description: "Open command palette" },
-      { key: "g v", description: "Go to Vaults" },
+      { key: "Ctrl/⌘ K", descriptionKey: "shortcuts.openCommandPalette" },
+      { key: "g v", descriptionKey: "shortcuts.goToVaults" },
     ]);
   });
 });

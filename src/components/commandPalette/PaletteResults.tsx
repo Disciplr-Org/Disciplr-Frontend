@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { HighlightText } from "../../help/components/HighlightText";
-import type { RankedPaletteItem } from "../../utils/commandPalette";
+import { COMMAND_GROUP_LABEL_KEYS, type RankedPaletteItem } from "../../utils/commandPalette";
+import { useT } from "../../i18n";
 
 interface PaletteResultsProps {
   results: RankedPaletteItem[];
@@ -53,11 +54,12 @@ export default function PaletteResults({
   onActiveIndexChange,
   onSelect,
 }: PaletteResultsProps) {
+  const t = useT();
   return (
     <div
       id="command-palette-results"
       role="listbox"
-      aria-label="Command palette results"
+      aria-label={t('commandPalette.resultsLabel')}
       style={{ maxHeight: "420px", overflowY: "auto", padding: "0.5rem" }}
     >
       {isLoading && results.length === 0 && (
@@ -73,12 +75,12 @@ export default function PaletteResults({
           }}
         >
           <Loader2 size={16} className="animate-spin" aria-hidden="true" />
-          <span>Loading vaults...</span>
+          <span>{t('commandPalette.loading')}</span>
         </div>
       )}
       {results.length === 0 && !isLoading ? (
         <p role="status" style={{ margin: 0, padding: "1rem", color: "var(--muted)" }}>
-          No matching vaults or actions.
+          {t('commandPalette.empty')}
         </p>
       ) : (
         results.map(({ item, labelRanges, descRanges }, index) => (
@@ -132,7 +134,7 @@ export default function PaletteResults({
                   opacity: 0.8,
                 }}
               >
-                {item.group}
+                {t(COMMAND_GROUP_LABEL_KEYS[item.group])}
               </span>
             </div>
             <span style={{ color: "var(--muted)", fontSize: 13 }}>

@@ -16,6 +16,10 @@ import { daysRemaining } from '../utils/dashboard';
 import { useCurrentTime } from '../hooks/useCurrentTime';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useOnRecovered } from '../hooks/useOnRecovered';
+import {
+  useWritesBlocked,
+  WRITES_BLOCKED_HINT_ID,
+} from '../hooks/useWritesBlocked';
 import { logger } from '../utils/logger';
 
 const NOTES_DRAFT_WRITE_DELAY_MS = 300;
@@ -79,7 +83,8 @@ export default function ValidationDetail() {
   const { vaultId } = useParams<{ vaultId: string }>();
   const navigate = useNavigate();
   const now = useCurrentTime();
-  
+  const { blocked: writesBlocked, reason: writesBlockedReason } = useWritesBlocked();
+
   const pendingValidations = useVerifierStore((state) => state.pendingValidations);
   const queueStatus = useVerifierStore((state) => state.queueStatus) ?? 'ready';
   const queueError = useVerifierStore((state) => state.queueError) ?? null;
@@ -240,6 +245,7 @@ export default function ValidationDetail() {
   const gateOpen = isCriteriaGateOpen(sanitizedCriteria, checkedCriteria);
 
   const handleOpenModal = (action: 'approve' | 'reject') => {
+    if (writesBlocked) return;
     if (action === 'approve' && !gateOpen) {
       setActionError('Cannot initiate approval: milestone criteria gate is not open.');
       return;
@@ -254,6 +260,7 @@ export default function ValidationDetail() {
   };
 
   const executeAction = (decision: 'approve' | 'reject', modalNotes: string) => {
+    if (writesBlocked) return;
     // Single-flight / idempotency guard
     if (isSubmitting || submitLockRef.current) {
       return;
@@ -614,27 +621,33 @@ export default function ValidationDetail() {
             <div className="flex flex-col gap-3 mt-auto">
               <button
                 onClick={() => handleOpenModal('approve')}
-                disabled={!gateOpen || isSubmitting || approveLocked}
-                aria-disabled={!gateOpen || isSubmitting || approveLocked}
+                disabled={!gateOpen || isSubmitting || approveLocked || writesBlocked}
+                aria-disabled={!gateOpen || isSubmitting || approveLocked || writesBlocked}
+                aria-describedby={writesBlocked ? WRITES_BLOCKED_HINT_ID : undefined}
                 className="w-full py-3 font-bold rounded transition disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{
-                  background: gateOpen ? 'var(--success)' : 'var(--surface-raised)',
                   color: gateOpen ? 'var(--success-fg)' : 'var(--muted)',
                   background: gateOpen && !approveLocked ? 'var(--success)' : 'var(--muted)',
-                  cursor: gateOpen && !isSubmitting && !approveLocked ? 'pointer' : 'not-allowed',
-                  opacity: gateOpen && !isSubmitting && !approveLocked ? 1 : 0.5,
+                  cursor: gateOpen && !isSubmitting && !approveLocked && !writesBlocked ? 'pointer' : 'not-allowed',
+                  opacity: gateOpen && !isSubmitting && !approveLocked && !writesBlocked ? 1 : 0.5,
                 }}
               >
                 {isSubmitting && confirmAction === 'approve' ? 'Approving…' : 'Approve Milestone'}
               </button>
               <button
                 onClick={() => handleOpenModal('reject')}
-                disabled={isSubmitting}
+                disabled={isSubmitting || writesBlocked}
+                aria-describedby={writesBlocked ? WRITES_BLOCKED_HINT_ID : undefined}
                 className="w-full py-3 font-bold rounded transition disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ background: 'var(--danger)', color: 'var(--danger-fg)' }}
               >
                 {isSubmitting && confirmAction === 'reject' ? 'Rejecting…' : 'Reject Milestone'}
               </button>
+              {writesBlocked && (
+                <Text role="caption" as="p" id={WRITES_BLOCKED_HINT_ID}>
+                  {writesBlockedReason}
+                </Text>
+              )}
             </div>
           </section>
         </div>

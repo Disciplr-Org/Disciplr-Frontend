@@ -1,13 +1,15 @@
+import type { MessageKey } from "../i18n";
+
 export interface ShortcutRegistration {
   keys: string;
-  description: string;
+  descriptionKey: MessageKey;
   handler: (event: KeyboardEvent) => void;
   when?: () => boolean;
 }
 
 export interface ShortcutEntry {
   key: string;
-  description: string;
+  descriptionKey: MessageKey;
 }
 
 export function isEditableTarget(element: Element | null): boolean {
@@ -225,7 +227,7 @@ export function registerShortcut(registration: ShortcutRegistration): () => void
 export function getRegisteredShortcuts(): ShortcutEntry[] {
   return shortcuts.map((s) => ({
     key: formatKeyForDisplay(s.keys),
-    description: s.description,
+    descriptionKey: s.descriptionKey,
   }));
 }
 

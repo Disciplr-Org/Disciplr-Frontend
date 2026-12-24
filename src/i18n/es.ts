@@ -206,6 +206,8 @@ export const es: PartialMessageCatalog = {
   'createVault.sections.amountLabel': 'Monto (USDC)',
   'createVault.sections.amountExceedsBalance':
     'El monto supera tu saldo disponible de USDC ({balance}).',
+  'createVault.sections.amountFormatHint':
+    'Usa "{decimal}" para decimales y "{group}" para miles (hasta 7 decimales), p. ej. {example}.',
   'createVault.sections.deadlineLabel': 'Fecha límite (fecha ISO)',
   'createVault.sections.successAddressLabel':
     'Destino de éxito (dirección Stellar)',
@@ -620,6 +622,10 @@ export const es: PartialMessageCatalog = {
   'banner.connectivity.since': ' · desde {time}',
   'banner.connectivity.retry': 'Reintentar ahora',
   'banner.connectivity.retrying': 'Reintentando…',
+  'connectivity.writesBlocked':
+    'Estás sin conexión: las acciones estarán disponibles cuando vuelva la conexión',
+  'connectivity.writesAvailable':
+    'Has vuelto a estar en línea: las acciones están disponibles de nuevo.',
 
   'banner.networkMismatch.title': 'Red de billetera incorrecta.',
   'banner.networkMismatch.body':
@@ -696,4 +702,64 @@ export const es: PartialMessageCatalog = {
   'notifications.message.type.fundsRedirected': 'Fondos redirigidos',
   'notifications.message.type.verificationRequested': 'Verificación solicitada',
   'notifications.message.type.systemAnnouncement': 'Anuncio del sistema',
+
+  'commandPalette.trigger': 'Abrir la paleta de comandos',
+  'commandPalette.title': 'Buscar bóvedas y acciones',
+  'commandPalette.placeholder': 'Escribe un nombre de bóveda, ID o acción',
+  'commandPalette.close': 'Cerrar paleta de comandos',
+  'commandPalette.resultsLabel': 'Resultados de la paleta de comandos',
+  'commandPalette.loading': 'Cargando bóvedas...',
+  'commandPalette.empty': 'No hay bóvedas ni acciones que coincidan.',
+  'commandPalette.group.recent': 'Recientes',
+  'commandPalette.group.navigation': 'Navegación',
+  'commandPalette.group.vaults': 'Bóvedas',
+  'commandPalette.group.actions': 'Acciones',
+  'commandPalette.group.help': 'Ayuda',
+
+  'commandPalette.command.dashboard.title': 'Panel',
+  'commandPalette.command.dashboard.description': 'Ver resumen y estadísticas de bóvedas',
+  'commandPalette.command.vaults.title': 'Bóvedas',
+  'commandPalette.command.vaults.description': 'Explorar todas las bóvedas',
+  'commandPalette.command.createVault.title': 'Crear bóveda',
+  'commandPalette.command.createVault.description': 'Iniciar una nueva bóveda',
+  'commandPalette.command.verifierQueue.title': 'Cola de verificadores',
+  'commandPalette.command.verifierQueue.description': 'Revisar validaciones pendientes',
+  'commandPalette.command.verifierHistory.title': 'Historial de verificadores',
+  'commandPalette.command.verifierHistory.description': 'Ver verificaciones completadas',
+  'commandPalette.command.analytics.title': 'Analíticas',
+  'commandPalette.command.analytics.description': 'Abrir analíticas de bóvedas',
+  'commandPalette.command.transactions.title': 'Transacciones',
+  'commandPalette.command.transactions.description': 'Ver actividad de transacciones',
+  'commandPalette.command.notifications.title': 'Notificaciones',
+  'commandPalette.command.notifications.description': 'Ver alertas y notificaciones',
+  'commandPalette.command.notificationSettings.title': 'Configuración de notificaciones',
+  'commandPalette.command.notificationSettings.description':
+    'Configurar preferencias de notificaciones',
+  'commandPalette.command.help.title': 'Ayuda',
+  'commandPalette.command.help.description': 'Abrir el centro de ayuda',
+  'commandPalette.command.docs.title': 'Documentación',
+  'commandPalette.command.docs.description': 'Ver documentación',
+  'commandPalette.command.privacy.title': 'Privacidad y datos',
+  'commandPalette.command.privacy.description':
+    'Descargar tus datos o eliminar tu cuenta',
+  'commandPalette.command.themeToggle.title': 'Cambiar tema',
+  'commandPalette.command.themeToggle.description':
+    'Cambiar entre temas claro, oscuro y del sistema',
+  'commandPalette.command.shortcutsHelp.title': 'Atajos de teclado',
+  'commandPalette.command.shortcutsHelp.description': 'Mostrar todos los atajos de teclado',
+  'commandPalette.command.vault.title': '{name}',
+  'commandPalette.command.vault.description': 'Bóveda {id} · {amount} {currency}',
+
+  'shortcuts.title': 'Atajos de teclado',
+  'shortcuts.close': 'Cerrar atajos de teclado',
+  'shortcuts.empty': 'No hay atajos registrados.',
+  'shortcuts.tableLabel': 'Atajos de teclado',
+  'shortcuts.showKeyboardShortcuts': 'Mostrar atajos de teclado',
+  'shortcuts.closeModal': 'Cerrar modal o superposición',
+  'shortcuts.openCommandPalette': 'Abrir la paleta de comandos',
+  'shortcuts.goToDashboard': 'Ir al panel',
+  'shortcuts.goToVaults': 'Ir a bóvedas',
+  'shortcuts.goToVerifierQueue': 'Ir a la cola de verificadores',
+  'shortcuts.goToHelp': 'Ir a ayuda',
+  'shortcuts.createVault': 'Crear bóveda',
 };

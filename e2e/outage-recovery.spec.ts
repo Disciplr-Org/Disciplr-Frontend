@@ -32,4 +32,45 @@ test.describe('API outage and recovery journey', () => {
       page.getByRole('link', { name: /Seed Active Vault/i }),
     ).toBeVisible();
   });
+
+  test('disables vault write actions during offline/API outage and restores them on recovery', async ({
+    page,
+    fakeApi,
+  }) => {
+    const HINT =
+      'You are offline - actions will be available when the connection returns';
+
+    await connectDemoAccount(page);
+    await page.goto('/vaults/seed-vault-1');
+
+    const validate = page.getByRole('button', { name: /^validate milestone$/i });
+    const cancel = page.getByRole('button', { name: /^cancel vault$/i });
+    await expect(validate).toBeEnabled();
+    await expect(cancel).toBeEnabled();
+    await expect(page.getByText(HINT)).toHaveCount(0);
+
+    await page.context().setOffline(true);
+
+    await expect(validate).toBeDisabled();
+    await expect(cancel).toBeDisabled();
+    await expect(validate).toHaveAttribute('aria-describedby', 'writes-blocked-hint');
+    await expect(page.getByText(HINT)).toBeVisible();
+
+    fakeApi.failNext(500, { path: '/health' });
+    await page.context().setOffline(false);
+
+    const outageBanner = page
+      .getByRole('status')
+      .filter({ hasText: /Disciplr service is unavailable/i });
+    await expect(outageBanner).toBeVisible();
+    await expect(validate).toBeDisabled();
+    await expect(page.getByText(HINT)).toBeVisible();
+
+    await outageBanner.getByRole('button', { name: /retry now/i }).click();
+
+    await expect(outageBanner).toBeHidden();
+    await expect(validate).toBeEnabled();
+    await expect(cancel).toBeEnabled();
+    await expect(page.getByText(HINT)).toHaveCount(0);
+  });
 });

@@ -7,6 +7,8 @@ import {
   getVaultCommands,
 } from "../commandPaletteProviders";
 import { articles } from "../../help/articles";
+import { en, translate } from "../../i18n";
+import { resolvePaletteCommands } from "../commandPalette";
 
 const vault: Vault = {
   id: "alpha-1",
@@ -40,16 +42,35 @@ describe("command palette providers", () => {
     );
   });
 
-  it("maps vaults to typed palette items", () => {
+  it("returns translation keys for navigation, actions, and vaults", () => {
+    const commands = [
+      ...getNavigationCommands(),
+      ...getActionCommands(),
+      ...getVaultCommands([vault]),
+    ];
+
+    for (const command of commands) {
+      expect(typeof command.titleKey).toBe("string");
+      expect(typeof command.descriptionKey).toBe("string");
+      expect(en[command.titleKey]).toBeDefined();
+      expect(en[command.descriptionKey]).toBeDefined();
+    }
+
     expect(getVaultCommands([vault])).toEqual([
       expect.objectContaining({
         id: "vault-alpha-1",
-        label: "Alpha Vault",
+        titleKey: "commandPalette.command.vault.title",
+        titleParams: { name: "Alpha Vault" },
         to: "/vaults/alpha-1",
         kind: "vault",
         group: "Vaults",
       }),
     ]);
+
+    const resolved = resolvePaletteCommands(getVaultCommands([vault]), (key, params) =>
+      translate("en", key, params, { en }),
+    );
+    expect(resolved[0].label).toBe("Alpha Vault");
   });
 
   it("returns no help items for queries shorter than 2 characters", () => {

@@ -3,6 +3,8 @@ import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import ValidationDetail from '../ValidationDetail';
 import { useVerifierStore } from '../../Zustand/Store';
+import { useConnectivityStore } from '../../services/connectivity';
+import { WRITES_BLOCKED_HINT_ID } from '../../hooks/useWritesBlocked';
 import { getNotesDraftKey } from '../../utils/notesDraft';
 
 // Mock focus-trap-react as it can be tricky in jsdom
@@ -75,6 +77,8 @@ describe('ValidationDetail Page', () => {
   beforeEach(() => {
     vi.useRealTimers();
     vi.clearAllMocks();
+    useConnectivityStore.getState().reset();
+    vi.unstubAllEnvs();
     mockVaultId = 'v-101';
     mockWalletAddress = null;
     mockGetMilestoneApprovalStatus.mockReset();
@@ -93,6 +97,7 @@ describe('ValidationDetail Page', () => {
   });
 
   afterEach(() => {
+    act(() => useConnectivityStore.getState().reset());
     vi.unstubAllEnvs();
   });
 
@@ -1156,6 +1161,71 @@ describe('ValidationDetail Page', () => {
 
       fireEvent.click(within(alert).getByRole('button', { name: /retry/i }));
       expect(mockLoadQueue).toHaveBeenCalledWith({ force: true });
+    });
+  });
+
+  describe('Connectivity write blocking', () => {
+    const HINT =
+      'You are offline - actions will be available when the connection returns';
+
+    it('disables Approve with a linked hint during api-down and re-enables on recovery', () => {
+      vi.stubEnv('VITE_API', 'https://api.disciplr.test');
+      render(
+        <MemoryRouter initialEntries={['/verifier/v-101']}>
+          <ValidationDetail />
+        </MemoryRouter>,
+      );
+
+      const approve = screen.getByRole('button', { name: /Approve Milestone/i });
+      const reject = screen.getByRole('button', { name: /Reject Milestone/i });
+
+      act(() => useConnectivityStore.getState().setStatus('api-down'));
+
+      expect(approve).toBeDisabled();
+      expect(reject).toBeDisabled();
+      expect(approve).toHaveAttribute('aria-describedby', WRITES_BLOCKED_HINT_ID);
+      expect(document.getElementById(WRITES_BLOCKED_HINT_ID)).toHaveTextContent(HINT);
+
+      act(() => useConnectivityStore.getState().setStatus('online'));
+
+      expect(approve).toBeEnabled();
+      expect(reject).toBeEnabled();
+      expect(approve).not.toHaveAttribute('aria-describedby');
+    });
+
+    it('disables confirmation modal confirm button when the connection drops', () => {
+      vi.stubEnv('VITE_API', 'https://api.disciplr.test');
+      render(
+        <MemoryRouter initialEntries={['/verifier/v-101']}>
+          <ValidationDetail />
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByText('Approve Milestone'));
+      const confirm = screen.getByRole('button', { name: /Confirm Approve/i });
+      expect(confirm).toBeEnabled();
+
+      act(() => useConnectivityStore.getState().setStatus('offline'));
+
+      expect(confirm).toBeDisabled();
+      expect(confirm).toHaveAttribute(
+        'aria-describedby',
+        'writes-blocked-modal-hint',
+      );
+    });
+
+    it('never blocks when the API is disabled', () => {
+      vi.stubEnv('VITE_API', '');
+      render(
+        <MemoryRouter initialEntries={['/verifier/v-101']}>
+          <ValidationDetail />
+        </MemoryRouter>,
+      );
+
+      act(() => useConnectivityStore.getState().setStatus('offline'));
+
+      expect(screen.getByRole('button', { name: /Approve Milestone/i })).toBeEnabled();
+      expect(document.getElementById(WRITES_BLOCKED_HINT_ID)).toBeNull();
     });
   });
 });

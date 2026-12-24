@@ -4,7 +4,13 @@ import { useOptionalWallet } from "../context/WalletContext";
 import { listVaults } from "../services/vaultService";
 import type { HelpArticle } from "../help/types";
 import type { Vault } from "../types/vault";
-import { rankPaletteItems, type PaletteItem, type RankedPaletteItem } from "../utils/commandPalette";
+import {
+  rankPaletteItems,
+  resolvePaletteCommands,
+  type PaletteItem,
+  type RankedPaletteItem,
+} from "../utils/commandPalette";
+import { useT } from "../i18n";
 import {
   getActionCommands,
   getHelpCommands,
@@ -80,6 +86,7 @@ export function useCommandPalette({
   toggleTheme,
 }: UseCommandPaletteOptions = {}): UseCommandPaletteResult {
   const navigate = useNavigate();
+  const t = useT();
   const wallet = useOptionalWallet();
   const walletAddress = wallet?.address ?? null;
   const previousWalletAddress = useRef(walletAddress);
@@ -97,7 +104,7 @@ export function useCommandPalette({
   useEffect(() => {
     return registerShortcut({
       keys: "mod+k",
-      description: "Open the command palette",
+      descriptionKey: "shortcuts.openCommandPalette",
       handler: open,
     });
   }, [open]);
@@ -169,12 +176,16 @@ export function useCommandPalette({
   }, [isOpen]);
 
   const allItems = useMemo(
-    () => [
-      ...getNavigationCommands(),
-      ...getActionCommands(toggleTheme),
-      ...getVaultCommands(vaults),
-    ],
-    [toggleTheme, vaults],
+    () =>
+      resolvePaletteCommands(
+        [
+          ...getNavigationCommands(),
+          ...getActionCommands(toggleTheme),
+          ...getVaultCommands(vaults),
+        ],
+        t,
+      ),
+    [t, toggleTheme, vaults],
   );
   const results = useMemo(() => {
     const paletteResults = rankPaletteItems(allItems, query, recentIds);

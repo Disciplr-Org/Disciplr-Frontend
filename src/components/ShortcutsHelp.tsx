@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { Modal } from './Modal';
 import { Text } from './Text';
 import { SHORTCUTS, type ShortcutEntry } from '@/utils/shortcuts';
+import { useT } from '@/i18n';
 import {
   registerShortcut,
   getRegisteredShortcuts,
@@ -18,6 +19,7 @@ interface ShortcutsHelpProps {
 }
 
 export function ShortcutsHelp({ shortcuts, isOpen: controlledIsOpen, onClose }: ShortcutsHelpProps) {
+  const t = useT();
   const [internalIsOpen, setInternalIsOpen] = useState(false);
   const isOpen = controlledIsOpen !== undefined ? controlledIsOpen : internalIsOpen;
 
@@ -28,7 +30,7 @@ export function ShortcutsHelp({ shortcuts, isOpen: controlledIsOpen, onClose }: 
   useEffect(() => {
     return registerShortcut({
       keys: '?',
-      description: 'Show keyboard shortcuts',
+      descriptionKey: 'shortcuts.showKeyboardShortcuts',
       handler: () => {
         setInternalIsOpen((prev) => !prev);
       },
@@ -72,11 +74,11 @@ export function ShortcutsHelp({ shortcuts, isOpen: controlledIsOpen, onClose }: 
     >
       <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700">
         <Text role="subtitle" as="h2" id={titleId}>
-          Keyboard Shortcuts
+          {t('shortcuts.title')}
         </Text>
         <button
           type="button"
-          aria-label="Close keyboard shortcuts"
+          aria-label={t('shortcuts.close')}
           onClick={() => (onClose ? onClose() : setInternalIsOpen(false))}
           className="text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 rounded-md p-1 transition-colors"
         >
@@ -87,12 +89,12 @@ export function ShortcutsHelp({ shortcuts, isOpen: controlledIsOpen, onClose }: 
       <div className="px-6 py-4" id={descId}>
         {displayShortcuts.length === 0 ? (
           <Text role="body" as="p" className="text-gray-500">
-            No shortcuts registered.
+            {t('shortcuts.empty')}
           </Text>
         ) : (
-          <table className="w-full" aria-label="Keyboard shortcuts">
+          <table className="w-full" aria-label={t('shortcuts.tableLabel')}>
             <tbody>
-              {displayShortcuts.map(({ key, description }: ShortcutEntry) => (
+              {displayShortcuts.map(({ key, descriptionKey }: ShortcutEntry) => (
                 <tr
                   key={key}
                   className="border-b border-gray-100 dark:border-gray-700 last:border-0"
@@ -104,7 +106,7 @@ export function ShortcutsHelp({ shortcuts, isOpen: controlledIsOpen, onClose }: 
                   </td>
                   <td className="py-2">
                     <Text role="body" as="span">
-                      {description}
+                      {t(descriptionKey)}
                     </Text>
                   </td>
                 </tr>

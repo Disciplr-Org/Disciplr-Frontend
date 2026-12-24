@@ -4,6 +4,10 @@ import { X, AlertTriangle, CheckCircle, XCircle, ExternalLink } from 'lucide-rea
 import { Text } from './Text';
 import { SafeLink } from './SafeLink';
 import { useT } from '../i18n';
+import {
+  useWritesBlocked,
+  WRITES_BLOCKED_MODAL_HINT_ID,
+} from '../hooks/useWritesBlocked';
 
 interface ConfirmationModalProps {
   isOpen: boolean;
@@ -56,6 +60,7 @@ export function ConfirmationModal({
   isSubmitting = false,
 }: ConfirmationModalProps) {
   const t = useT();
+  const { blocked, reason } = useWritesBlocked();
   const [decision, setDecision] = useState<'approve' | 'reject' | null>(initialDecision || null);
   const [notes, setNotes] = useState(initialNotes);
 
@@ -208,7 +213,7 @@ export function ConfirmationModal({
               <div className="flex flex-col gap-2">
                 <label htmlFor="modal-notes">
                   <Text role="body" as="span" className="font-semibold text-[var(--muted)] text-sm">
-                    {t('common.verificationNotes)} {decision === 'reject' && <span className="text-[var(--danger)]">*</span>}
+                    {t('common.verificationNotes')} {decision === 'reject' && <span className="text-[var(--danger)]">*</span>}
                   </Text>
                 </label>
                 <textarea
@@ -235,6 +240,16 @@ export function ConfirmationModal({
 
         {/* Footer */}
         <div className="px-6 py-4 border-t border-[var(--border)] bg-[var(--surface)] flex justify-end gap-3">
+          {blocked && (
+            <Text
+              role="caption"
+              as="p"
+              id={WRITES_BLOCKED_MODAL_HINT_ID}
+              className="text-sm text-[var(--danger-text)]"
+            >
+              {reason}
+            </Text>
+          )}
           <button
             onClick={onClose}
             disabled={isSubmitting}
@@ -244,7 +259,11 @@ export function ConfirmationModal({
           </button>
           <button
             onClick={simpleConfirm ? () => onConfirm('approve', '') : handleConfirm}
-            disabled={simpleConfirm ? isSubmitting : isConfirmDisabled || isSubmitting}
+            disabled={
+              blocked ||
+              (simpleConfirm ? isSubmitting : isConfirmDisabled || isSubmitting)
+            }
+            aria-describedby={blocked ? WRITES_BLOCKED_MODAL_HINT_ID : undefined}
             className="px-6 py-2 text-sm font-bold rounded-lg transition-all shadow-md active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
             style={
               simpleConfirm

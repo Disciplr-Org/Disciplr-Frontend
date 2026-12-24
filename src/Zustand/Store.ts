@@ -8,7 +8,9 @@ import {
 } from "../services/api";
 import {
   getMilestoneApprovalStatus,
+  invalidateValidationHistoryCache,
   listPendingValidations,
+  listValidationHistory,
   submitMilestoneApproval,
   submitValidation,
 } from "../services/vaultService";
@@ -206,7 +208,6 @@ type VerifierStoreType = {
   queueError: string | null;
   historyStatus: HistoryStatus;
   historyError: string | null;
-  approveValidation: (id: string, notes?: string) => void | Promise<void | string>;
   loadQueue: (options?: QueueLoadOptions) => Promise<void>;
   loadHistory: (options?: QueueLoadOptions) => Promise<void>;
 };
@@ -489,7 +490,6 @@ export const useVerifierStore = create<VerifierStoreType>((set, get) => {
       },
     }));
   };
-        return outcomes.find((outcome) => outcome.info)?.info;
 
   const scheduleDecision = (
     ids: string[],

@@ -1,14 +1,19 @@
 import type { RefObject } from "react";
 import { Field } from "./Field";
 import { Text } from "./Text";
-import { useT } from "../i18n";
+import { useLocale, useT } from "../i18n";
 import { useValidationMessage } from "../hooks/useValidationMessage";
 import {
   DEADLINE_PRESETS,
   getPresetLabel,
   type DeadlinePreset,
 } from "../utils/deadlinePresets";
-import { formatUsdcInput, parseUsdcInput } from "../utils/usdcInput";
+import {
+  formatUsdcInput,
+  getSeparators,
+  hasExcessUsdcPrecision,
+  parseUsdcInput,
+} from "../utils/usdcInput";
 import type {
   CreateVaultErrors,
   CreateVaultMilestoneInput,
@@ -30,7 +35,7 @@ interface AmountDeadlineSectionProps {
   deadlineError?: ValidationIssue | string;
   deadlineRef: RefObject<HTMLInputElement>;
   selectedPreset: DeadlinePreset | null;
-  onAmountChange: (value: string) => void;
+  onAmountChange: (value: string, hasPrecisionError: boolean) => void;
   onDeadlineChange: (value: string) => void;
   onPresetSelect: (preset: DeadlinePreset) => void;
 }
@@ -58,7 +63,9 @@ export function AmountDeadlineSection({
   onPresetSelect,
 }: AmountDeadlineSectionProps) {
   const t = useT();
+  const { locale } = useLocale();
   const formatIssue = useValidationMessage();
+  const separators = getSeparators(locale);
 
   return (
     <div className="create-vault-section">
@@ -67,9 +74,19 @@ export function AmountDeadlineSection({
         id="create-vault-amount"
         label={t("createVault.sections.amountLabel")}
         type="text"
-        value={formatUsdcInput(amount)}
-        onChange={(event) => onAmountChange(parseUsdcInput(event.target.value))}
+        value={formatUsdcInput(amount, locale)}
+        onChange={(event) =>
+          onAmountChange(
+            parseUsdcInput(event.target.value, locale),
+            hasExcessUsdcPrecision(event.target.value, locale),
+          )
+        }
         placeholder="1000"
+        hint={t("createVault.sections.amountFormatHint", {
+          decimal: separators.decimal,
+          group: separators.group,
+          example: formatUsdcInput("1234.56", locale),
+        })}
         error={resolveError(amountError, formatIssue)}
         required
       />

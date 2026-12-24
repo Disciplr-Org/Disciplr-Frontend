@@ -8,6 +8,7 @@ import NavLink from "./NavLink";
 import { Text } from "./Text";
 import { TrustlineBanner } from "./TrustlineBanner";
 import { ConnectivityBanner } from "./ConnectivityBanner";
+import { WritesRecoveredStatus } from "./WritesRecoveredStatus";
 import { initConnectivityListeners, useConnectivityStore } from "../services/connectivity";
 import NotificationBell from "./Notification/NotificationBell";
 import { ShortcutsHelp } from "./ShortcutsHelp";
@@ -80,27 +81,27 @@ export default function Layout({ children }: LayoutProps) {
   useEffect(() => {
     const unregisterGd = registerShortcut({
       keys: "g d",
-      description: "Go to Dashboard",
+      descriptionKey: "shortcuts.goToDashboard",
       handler: () => navigate("/dashboard"),
     });
     const unregisterGv = registerShortcut({
       keys: "g v",
-      description: "Go to Vaults",
+      descriptionKey: "shortcuts.goToVaults",
       handler: () => navigate("/vaults"),
     });
     const unregisterGq = registerShortcut({
       keys: "g q",
-      description: "Go to Verifier Queue",
+      descriptionKey: "shortcuts.goToVerifierQueue",
       handler: () => navigate("/verifier/queue"),
     });
     const unregisterGh = registerShortcut({
       keys: "g h",
-      description: "Go to Help",
+      descriptionKey: "shortcuts.goToHelp",
       handler: () => navigate("/help"),
     });
     const unregisterC = registerShortcut({
       keys: "c",
-      description: "Create Vault",
+      descriptionKey: "shortcuts.createVault",
       handler: () => navigate("/vaults/create"),
     });
 
@@ -443,6 +444,7 @@ export default function Layout({ children }: LayoutProps) {
         <MobileDrawer isOpen={effectiveDrawerIsOpen} onClose={closeDrawer} />
       </header>
       <ConnectivityBanner />
+      <WritesRecoveredStatus />
       {isDemo && (
         <div className="mobile-demo-banner" role="status">
           <span>Demo mode: changes stay in this browser</span>

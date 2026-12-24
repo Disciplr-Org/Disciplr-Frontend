@@ -3,6 +3,7 @@ import FocusTrap from "focus-trap-react";
 import { Search, X } from "lucide-react";
 import { duration } from "../../utils/motion";
 import { usePrefersReducedMotion } from "../../utils/usePrefersReducedMotion";
+import { useT } from "../../i18n";
 import type { UseCommandPaletteResult } from "../../hooks/useCommandPalette";
 import PaletteResults from "./PaletteResults";
 
@@ -24,6 +25,7 @@ export default function CommandPaletteShell({ palette }: CommandPaletteShellProp
     runItem,
     handleKeyDown,
   } = palette;
+  const t = useT();
   const prefersReducedMotion = usePrefersReducedMotion();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -41,7 +43,7 @@ export default function CommandPaletteShell({ palette }: CommandPaletteShellProp
       <button
         ref={triggerRef}
         type="button"
-        aria-label="Open command palette"
+        aria-label={t('commandPalette.trigger')}
         className="header-link"
         onClick={open}
         style={{ border: "none", background: "transparent", cursor: "pointer" }}
@@ -109,11 +111,11 @@ export default function CommandPaletteShell({ palette }: CommandPaletteShellProp
               >
                 <Search size={18} aria-hidden="true" />
                 <label id="command-palette-title" htmlFor="command-palette-input">
-                  Search vaults and actions
+                  {t('commandPalette.title')}
                 </label>
                 <button
                   type="button"
-                  aria-label="Close command palette"
+                  aria-label={t('commandPalette.close')}
                   onClick={close}
                   style={{
                     marginLeft: "auto",
@@ -132,7 +134,7 @@ export default function CommandPaletteShell({ palette }: CommandPaletteShellProp
                 id="command-palette-input"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Type a vault name, id, or action"
+                placeholder={t('commandPalette.placeholder')}
                 aria-controls="command-palette-results"
                 aria-autocomplete="list"
                 aria-expanded="true"

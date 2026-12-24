@@ -63,7 +63,7 @@ export function useVaultDetail(id: string | undefined): UseVaultDetailResult {
   }, [id]);
 
   const { data, error, status, refetch } = useCachedQuery<FetchedVault>(
-    valid ? `vault:${id}` : null,
+    valid ? `vault-detail:${id}` : null,
     fetcher,
     { enabled: valid },
   );

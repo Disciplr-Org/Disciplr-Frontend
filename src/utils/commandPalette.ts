@@ -1,9 +1,33 @@
+import type { MessageKey, TranslateFn, TranslationParams } from "../i18n";
+
 export interface MatchResult {
   score: number;
   ranges: [number, number][];
 }
 
 export type CommandGroup = "Recent" | "Navigation" | "Vaults" | "Actions" | "Help";
+
+export const COMMAND_GROUP_LABEL_KEYS: Record<CommandGroup, MessageKey> = {
+  Recent: "commandPalette.group.recent",
+  Navigation: "commandPalette.group.navigation",
+  Vaults: "commandPalette.group.vaults",
+  Actions: "commandPalette.group.actions",
+  Help: "commandPalette.group.help",
+};
+
+export interface PaletteCommand {
+  id: string;
+  titleKey: MessageKey;
+  descriptionKey: MessageKey;
+  titleParams?: TranslationParams;
+  descriptionParams?: TranslationParams;
+  secondaryLabel?: string;
+  to?: string;
+  kind?: "action" | "vault" | "help";
+  group: CommandGroup;
+  keywords?: string[];
+  perform?: () => void | Promise<void>;
+}
 
 export interface PaletteItem {
   id: string;
@@ -13,7 +37,19 @@ export interface PaletteItem {
   kind?: "action" | "vault" | "help";
   group: CommandGroup;
   keywords?: string[];
+  secondaryLabel?: string;
   perform?: () => void | Promise<void>;
+}
+
+export function resolvePaletteCommands(
+  commands: PaletteCommand[],
+  t: TranslateFn,
+): PaletteItem[] {
+  return commands.map(({ titleKey, descriptionKey, titleParams, descriptionParams, ...rest }) => ({
+    ...rest,
+    label: t(titleKey, titleParams),
+    description: t(descriptionKey, descriptionParams),
+  }));
 }
 
 export interface RankedPaletteItem {
@@ -242,6 +278,13 @@ export function rankPaletteItems(
   for (const [sourceIndex, item] of items.entries()) {
     const labelMatch = scoreMatch(trimmedQuery, item.label);
     let bestScore = labelMatch?.score ?? -Infinity;
+
+    if (item.secondaryLabel) {
+      const secondaryMatch = scoreMatch(trimmedQuery, item.secondaryLabel);
+      if (secondaryMatch) {
+        bestScore = Math.max(bestScore, secondaryMatch.score * 0.8);
+      }
+    }
 
     if (item.keywords) {
       for (const keyword of item.keywords) {

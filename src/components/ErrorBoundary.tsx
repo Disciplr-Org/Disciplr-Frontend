@@ -3,7 +3,7 @@ import { logger } from '../utils/logger'
 import { createReferenceId } from '../utils/referenceId'
 import { reportError } from '../utils/errorReporter'
 import { useCopyToClipboard } from '../hooks/useCopyToClipboard'
-import { useOptionalT } from '../i18n'
+import { useOptionalT, useT } from '../i18n'
 
 /**
  * How a boundary renders its fallback.
@@ -57,13 +57,16 @@ function areResetKeysEqual(
 }
 
 function ReferenceIdBox({ referenceId }: { referenceId: string }) {
+  const t = useT()
   const { status, copy } = useCopyToClipboard()
 
   return (
     <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-left text-sm">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <div style={{ color: 'var(--text-secondary)' }}>Reference ID</div>
+          <div style={{ color: 'var(--text-secondary)' }}>
+            {t('error.referenceIdLabel')}
+          </div>
           <code
             className="select-text font-mono font-semibold"
             style={{ color: 'var(--text-primary)' }}
@@ -155,17 +158,7 @@ function ErrorFallback({
         {t('error.body')}
       </p>
 
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-left text-sm">
-        <div style={{ color: "var(--text-secondary)" }}>
-          {t('error.referenceIdLabel')}
-        </div>
-        <div
-          className="font-semibold"
-          style={{ color: "var(--text-primary)" }}
-        >
-          {displayReferenceId}
-        </div>
-      </div>
+      <ReferenceIdBox referenceId={displayReferenceId} />
 
       <div className="flex flex-wrap items-center justify-center gap-3">
         <button

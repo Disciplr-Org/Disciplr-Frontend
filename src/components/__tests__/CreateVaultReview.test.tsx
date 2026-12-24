@@ -1,7 +1,9 @@
 import { ACCOUNT_A, ACCOUNT_B, ACCOUNT_C } from '@/__tests__/fixtures/stellarAddresses';
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CreateVaultReview } from "../CreateVaultReview";
+import { useConnectivityStore } from "../../services/connectivity";
+import { WRITES_BLOCKED_HINT_ID } from "../../hooks/useWritesBlocked";
 import userEvent from "@testing-library/user-event";
 
 describe("CreateVaultReview", () => {
@@ -160,4 +162,38 @@ describe("CreateVaultReview", () => {
     await user.click(screen.getByRole("button", { name: /back to edit/i }));
     expect(onBack).toHaveBeenCalledTimes(1);
   });
+
+  it("disables Confirm with the shared hint during an outage and re-enables on recovery", () => {
+    vi.stubEnv("VITE_API", "https://api.disciplr.test");
+    render(
+      <CreateVaultReview
+        name="Review vault"
+        amount="100"
+        deadline="2030-01-01T00:00"
+        successAddress={ACCOUNT_A}
+        failureAddress={ACCOUNT_B}
+        verifierAddress={ACCOUNT_C}
+        onConfirm={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+
+    const confirm = screen.getByRole("button", { name: /confirm vault/i });
+    act(() => useConnectivityStore.getState().setStatus("api-down"));
+
+    expect(confirm).toBeDisabled();
+    expect(confirm).toHaveAttribute("aria-describedby", WRITES_BLOCKED_HINT_ID);
+    expect(document.getElementById(WRITES_BLOCKED_HINT_ID)).toHaveTextContent(
+      "You are offline - actions will be available when the connection returns",
+    );
+
+    act(() => useConnectivityStore.getState().setStatus("online"));
+    expect(confirm).toBeEnabled();
+    expect(confirm).not.toHaveAttribute("aria-describedby");
+  });
+});
+
+afterEach(() => {
+  act(() => useConnectivityStore.getState().reset());
+  vi.unstubAllEnvs();
 });

@@ -1,4 +1,8 @@
 import { Text } from "../Text";
+import {
+  useWritesBlocked,
+  WRITES_BLOCKED_HINT_ID,
+} from "../../hooks/useWritesBlocked";
 import type { VaultActionAuth } from "../../utils/vaultState";
 import "./vaultDetail.css";
 
@@ -17,7 +21,8 @@ export function ActionButton({
   disabled = false,
   onClick,
 }: ActionButtonProps) {
-  const isDisabled = !auth.allowed || disabled;
+  const { blocked } = useWritesBlocked();
+  const isDisabled = !auth.allowed || disabled || blocked;
 
   return (
     <span className="vault-action-button">
@@ -28,6 +33,7 @@ export function ActionButton({
         onClick={onClick}
         disabled={isDisabled}
         aria-disabled={isDisabled}
+        aria-describedby={blocked ? WRITES_BLOCKED_HINT_ID : undefined}
       >
         {label}
       </button>

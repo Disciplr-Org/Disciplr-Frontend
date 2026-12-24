@@ -1,7 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BatchActionBar } from '../BatchActionBar';
+import { WRITES_BLOCKED_HINT_ID } from '../../hooks/useWritesBlocked';
+import { useConnectivityStore } from '../../services/connectivity';
+
+const HINT = 'You are offline - actions will be available when the connection returns';
 
 describe('BatchActionBar', () => {
   const onApprove = vi.fn();
@@ -9,6 +14,13 @@ describe('BatchActionBar', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    useConnectivityStore.getState().reset();
+    vi.stubEnv('VITE_API', 'https://api.disciplr.test');
+  });
+
+  afterEach(() => {
+    act(() => useConnectivityStore.getState().reset());
+    vi.unstubAllEnvs();
   });
 
   function renderBar(
@@ -82,5 +94,35 @@ describe('BatchActionBar', () => {
       expect(onApprove).toHaveBeenCalledWith('All milestones verified.');
     });
     expect(onReject).not.toHaveBeenCalled();
+  });
+
+  it('disables batch actions with a linked visible hint during an outage and re-enables on recovery', () => {
+    renderBar();
+    const approve = screen.getByRole('button', { name: /Approve Selected/i });
+    const reject = screen.getByRole('button', { name: /Reject Selected/i });
+
+    act(() => useConnectivityStore.getState().setStatus('api-down'));
+
+    expect(approve).toBeDisabled();
+    expect(reject).toBeDisabled();
+    expect(approve).toHaveAttribute('aria-describedby', WRITES_BLOCKED_HINT_ID);
+    expect(reject).toHaveAttribute('aria-describedby', WRITES_BLOCKED_HINT_ID);
+    expect(document.getElementById(WRITES_BLOCKED_HINT_ID)).toHaveTextContent(HINT);
+
+    act(() => useConnectivityStore.getState().setStatus('online'));
+
+    expect(approve).toBeEnabled();
+    expect(reject).toBeEnabled();
+    expect(approve).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('does not block batch actions when the API is disabled', () => {
+    vi.stubEnv('VITE_API', '');
+    renderBar();
+
+    act(() => useConnectivityStore.getState().setStatus('offline'));
+
+    expect(document.getElementById(WRITES_BLOCKED_HINT_ID)).toBeNull();
+    expect(screen.getByRole('button', { name: /Approve Selected/i })).toBeEnabled();
   });
 });
