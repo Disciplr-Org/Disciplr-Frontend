@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { useWallet } from '../../context/WalletContext';
 import { Skeleton } from '../Skeleton';

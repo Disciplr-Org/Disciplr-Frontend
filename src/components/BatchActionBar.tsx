@@ -1,3 +1,4 @@
+import { useT } from '../i18n/LocaleContext';
 import { useCallback, useState } from 'react';
 import { ConfirmationModal } from './ConfirmationModal';
 import { Text } from './Text';
@@ -44,6 +45,7 @@ export function BatchActionBar({
   progress = null,
   summary = null,
 }: BatchActionBarProps) {
+  const t = useT();
   const [modalOpen, setModalOpen] = useState(false);
   const [pendingDecision, setPendingDecision] = useState<BatchDecision>('approve');
   const [localError, setLocalError] = useState<string | null>(null);
@@ -67,7 +69,7 @@ export function BatchActionBar({
     async (decision: BatchDecision, notes: string) => {
       const trimmedNotes = typeof notes === 'string' ? notes.trim() : '';
       if (trimmedNotes.length > MAX_BATCH_NOTES_LENGTH) {
-        setLocalError(`Notes must be ${MAX_BATCH_NOTES_LENGTH} characters or fewer.`);
+        setLocalError(t('verifier.notesLimit', { count: MAX_BATCH_NOTES_LENGTH }));
         return;
       }
 
@@ -81,10 +83,10 @@ export function BatchActionBar({
           setModalOpen(false);
         }
       } catch {
-        setLocalError('Unable to complete the batch action. Please retry.');
+        setLocalError(t('verifier.batch.failed'));
       }
     },
-    [onApprove, onReject],
+    [onApprove, onReject, t],
   );
 
   const progressLabel =
@@ -99,7 +101,7 @@ export function BatchActionBar({
       {/* Sticky batch action bar */}
       <div
         role="region"
-        aria-label="Batch actions"
+        aria-label={t('verifier.batch.actions')}
         className="sticky bottom-4 mx-auto w-full max-w-2xl rounded-lg border px-4 py-3 shadow-lg flex items-center justify-between gap-4"
         style={{ background: 'var(--bg)', borderColor: 'var(--border)' }}
       >
@@ -126,7 +128,7 @@ export function BatchActionBar({
             className="px-4 py-2 text-sm font-medium rounded transition disabled:opacity-40 disabled:cursor-not-allowed"
             style={{ background: 'var(--danger-transparent)', color: 'var(--danger)' }}
           >
-            Reject Selected
+            {t('verifier.batch.reject')}
           </button>
           <button
             onClick={() => openBatch('approve')}
