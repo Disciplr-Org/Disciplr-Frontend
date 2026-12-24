@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { Pagination } from "../Pagination";
 import { paginate } from "@/utils/paginate";
 import { FULL_PAGE_LIST_LIMIT, MAX_PAGE_CONTROLS } from "@/utils/paginationWindow";
+import { LocaleProvider } from "../../i18n";
+import { es } from "../../i18n/es";
 
 const items = Array.from({ length: 12 }, (_, index) => index);
 
@@ -27,6 +29,45 @@ describe("Pagination", () => {
     );
     expect(screen.getByRole("button", { name: "Go to page 1" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Go to page 3" })).toBeEnabled();
+  });
+
+  it("uses semantic theme tokens while preserving the current-page style", () => {
+    render(
+      <Pagination
+        pagination={{ currentPage: 100, pageCount: 200, totalItems: 4000 }}
+        onPageChange={vi.fn()}
+      />,
+    );
+
+    const currentPage = screen.getByRole("button", { name: "Go to page 100" });
+    const inactivePage = screen.getByRole("button", { name: "Go to page 99" });
+    const ellipsis = screen.getAllByText("…")[0];
+
+    expect(currentPage.className).toContain("bg-[var(--accent)] text-[var(--bg)]");
+    expect(inactivePage.className).toContain("ring-[var(--border)]");
+    expect(inactivePage.className).toContain("hover:bg-[var(--surface-raised)]");
+    expect(ellipsis.className).toContain("text-[var(--muted)]");
+    expect(inactivePage.className).not.toMatch(/gray-/);
+  });
+
+  it("localizes controls in Spanish while preserving the aria label override", () => {
+    render(
+      <LocaleProvider initialLocale="es" catalogs={{ es }}>
+        <Pagination
+          pagination={paginate(items, 2, 5)}
+          onPageChange={vi.fn()}
+          ariaLabel="Custom pagination"
+        />
+      </LocaleProvider>,
+    );
+
+    expect(
+      screen.getByRole("navigation", { name: "Custom pagination" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Página 2 de 3")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Ir a la página anterior" }),
+    ).toBeInTheDocument();
   });
 
   it("calls onPageChange for previous, next, and numbered pages", () => {
@@ -231,7 +272,11 @@ describe("Pagination jump to page", () => {
     expect(input).toHaveAttribute("type", "number");
     expect(input).toHaveAttribute("min", "1");
     expect(input).toHaveAttribute("max", "200");
-    expect(screen.getByRole("button", { name: "Go" })).toBeInTheDocument();
+    expect(input.className).toContain("ring-[var(--border)]");
+    expect(input.className).toContain("focus-visible:ring-[var(--focus-ring-color)]");
+    const goButton = screen.getByRole("button", { name: "Go" });
+    expect(goButton.className).toContain("ring-[var(--border)]");
+    expect(goButton.className).toContain("hover:bg-[var(--surface-raised)]");
   });
 
   it("jumps straight to a mid-range page that the window cannot reach", () => {

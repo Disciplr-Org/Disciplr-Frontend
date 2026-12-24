@@ -1,17 +1,31 @@
-import { render, screen, fireEvent, within } from '@testing-library/react';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { translate } from '../../i18n/translate';
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import PendingValidations from '../PendingValidations';
-import { useVerifierStore, type ValidationTask } from '../../Zustand/Store';
+import {
+  getInitialVerifierQueueState,
+  useVerifierStore,
+  type ValidationDecisionOutcome,
+  type ValidationTask,
+  __setDecisionUndoMsForTests,
+} from '../../Zustand/Store';
+import { initialPending } from '../../fixtures/validations';
 import { parsePendingQuery } from '../../utils/pendingQuery';
 
-const { mockDownloadCsv } = vi.hoisted(() => ({
+const { mockDownloadCsv, mockListPendingValidations } = vi.hoisted(() => ({
   mockDownloadCsv: vi.fn(),
+  mockListPendingValidations: vi.fn(),
 }));
 
 vi.mock('../../utils/csv', async () => {
   const actual = await vi.importActual('../../utils/csv');
   return { ...actual, downloadCsv: mockDownloadCsv };
+});
+
+vi.mock('../../services/vaultService', async () => {
+  const actual = await vi.importActual('../../services/vaultService');
+  return { ...actual, listPendingValidations: mockListPendingValidations };
 });
 
 function LocationDisplay() {
@@ -64,10 +78,21 @@ function renderPage(initialEntry = '/verifier/queue') {
 describe('PendingValidations URL-synced view', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    __setDecisionUndoMsForTests(0);
     useVerifierStore.setState({
       pendingValidations: [...mockTasks],
       validationHistory: [],
+      queueStatus: 'ready',
+      queueError: null,
+      pendingDecisions: {},
+      bulkProgress: null,
     });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    __setDecisionUndoMsForTests(null);
   });
 
   it('restores exact view from URL search parameters on initial load', () => {
@@ -186,22 +211,22 @@ describe('PendingValidations URL-synced view', () => {
     const alphaCheckbox = screen.getByLabelText(/select alpha fund/i);
     fireEvent.click(alphaCheckbox);
     expect(alphaCheckbox).toBeChecked();
-    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    expect(screen.getByText(translate('en', 'verifier.batch.selected', { count: 1 }))).toBeInTheDocument();
 
     // Type in search -> selection must reset
     const searchInput = screen.getByLabelText(/search by vault name or owner/i);
     fireEvent.change(searchInput, { target: { value: 'Alpha' } });
-    expect(screen.getByText('0 selected')).toBeInTheDocument();
+    expect(screen.getByText(translate('en', 'verifier.batch.selected', { count: 0 }))).toBeInTheDocument();
 
     // Select Alpha Fund again
     const alphaCheckboxAfterSearch = screen.getByLabelText(/select alpha fund/i);
     fireEvent.click(alphaCheckboxAfterSearch);
-    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    expect(screen.getByText(translate('en', 'verifier.batch.selected', { count: 1 }))).toBeInTheDocument();
 
     // Change milestone -> selection must reset
     const milestoneSelect = screen.getByLabelText(/filter by milestone/i);
     fireEvent.change(milestoneSelect, { target: { value: 'Phase 1' } });
-    expect(screen.getByText('0 selected')).toBeInTheDocument();
+    expect(screen.getByText(translate('en', 'verifier.batch.selected', { count: 0 }))).toBeInTheDocument();
   });
 
   it('selection does NOT reset when sort changes', () => {
@@ -210,14 +235,14 @@ describe('PendingValidations URL-synced view', () => {
     // Select Beta Vault
     const betaCheckbox = screen.getByLabelText(/select beta vault/i);
     fireEvent.click(betaCheckbox);
-    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    expect(screen.getByText(translate('en', 'verifier.batch.selected', { count: 1 }))).toBeInTheDocument();
 
     // Change sort key to amount
     const sortSelect = screen.getByLabelText(/sort by/i);
     fireEvent.change(sortSelect, { target: { value: 'amount' } });
 
     // Selection remains 1
-    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    expect(screen.getByText(translate('en', 'verifier.batch.selected', { count: 1 }))).toBeInTheDocument();
   });
 
   it('shows "All caught up!" when queue is empty', () => {
@@ -326,6 +351,135 @@ describe('PendingValidations URL-synced view', () => {
 
       fireEvent.click(exportButton);
       expect(mockDownloadCsv).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('API mode loading, error, and retry states', () => {
+    it('shows skeleton with no fixture vault names while listPendingValidations is pending', () => {
+      vi.stubEnv('VITE_API', 'https://api.test/api');
+      mockListPendingValidations.mockImplementation(() => new Promise(() => {}));
+      useVerifierStore.setState({
+        ...getInitialVerifierQueueState(),
+        validationHistory: [],
+      });
+
+      renderPage('/verifier/queue');
+
+      expect(screen.getByLabelText(/loading pending validations/i)).toBeInTheDocument();
+      expect(screen.queryByText('All caught up!')).not.toBeInTheDocument();
+      for (const fixture of initialPending) {
+        expect(screen.queryByText(fixture.vaultName)).not.toBeInTheDocument();
+      }
+    });
+
+    it('renders alert on load failure and retries when clicking Retry', async () => {
+      vi.stubEnv('VITE_API', 'https://api.test/api');
+      mockListPendingValidations.mockRejectedValueOnce(new Error('500 for vault-99 0x1234'));
+      useVerifierStore.setState({
+        ...getInitialVerifierQueueState(),
+        validationHistory: [],
+      });
+
+      renderPage('/verifier/queue');
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toBeInTheDocument();
+      expect(alert.textContent).not.toContain('vault-99');
+      expect(alert.textContent).not.toContain('0x1234');
+      expect(screen.queryByText('All caught up!')).not.toBeInTheDocument();
+
+      let resolveRetry!: (tasks: ValidationTask[]) => void;
+      mockListPendingValidations.mockImplementationOnce(
+        () =>
+          new Promise<ValidationTask[]>((resolve) => {
+            resolveRetry = resolve;
+          }),
+      );
+
+      fireEvent.click(within(alert).getByRole('button', { name: /retry/i }));
+
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByLabelText(/loading pending validations/i)).toBeInTheDocument();
+      expect(mockListPendingValidations).toHaveBeenLastCalledWith({ force: true });
+
+      resolveRetry([]);
+      await waitFor(() => {
+        expect(screen.getByText('All caught up!')).toBeInTheDocument();
+      });
+    });
+
+    it('keeps the last good queue and shows alert above it on a failed forced refresh', async () => {
+      vi.stubEnv('VITE_API', 'https://api.test/api');
+      mockListPendingValidations.mockRejectedValueOnce(new Error('network error'));
+      useVerifierStore.setState({
+        pendingValidations: [mockTasks[0]],
+        validationHistory: [],
+        queueStatus: 'ready',
+        queueError: null,
+      });
+
+      renderPage('/verifier/queue');
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toBeInTheDocument();
+      expect(screen.getByText('Alpha Fund')).toBeInTheDocument();
+    });
+  });
+
+  describe('Batch submission summary', () => {
+    type BatchFn = (
+      ids: string[],
+      notes?: string,
+    ) => Promise<ValidationDecisionOutcome[]>;
+
+    const approveAll = (notes = 'Batch approved.') => {
+      fireEvent.click(screen.getByRole('checkbox', { name: /Select all validations/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Approve Selected/i }));
+      const dialog = screen.getByRole('dialog');
+      fireEvent.change(screen.getByLabelText(/Verification Notes/i), {
+        target: { value: notes },
+      });
+      fireEvent.click(within(dialog).getByRole('button', { name: /Confirm Approve/i }));
+    };
+
+    it('shows "N approved, M failed" and keeps only the failing rows selected', async () => {
+      const outcomes: ValidationDecisionOutcome[] = [
+        { id: 'v-1', ok: true },
+        { id: 'v-2', ok: true },
+        { id: 'v-3', ok: false, error: 'HTTP 409 Conflict' },
+      ];
+      const batchFn = (async () => outcomes) as unknown as BatchFn;
+      useVerifierStore.setState({ batchApprove: batchFn, batchReject: batchFn });
+
+      renderPage('/verifier/queue');
+      approveAll();
+
+      await waitFor(() => {
+        expect(screen.getByTestId('batch-summary')).toHaveTextContent('2 approved, 1 failed');
+      });
+
+      // The failed row is re-selected; succeeded rows are deselected.
+      await waitFor(() => {
+        expect(screen.getByLabelText(/Select Gamma Capital/i)).toBeChecked();
+      });
+      expect(screen.getByLabelText(/Select Alpha Fund/i)).not.toBeChecked();
+      expect(screen.getByLabelText(/Select Beta Vault/i)).not.toBeChecked();
+      // Bar still shows exactly the failed row as selected.
+      expect(screen.getByText('1 selected')).toBeInTheDocument();
+    });
+
+    it('shows a success-only summary when every item is approved', async () => {
+      const batchFn = (async () =>
+        mockTasks.map((t) => ({ id: t.id, ok: true }))) as unknown as BatchFn;
+      useVerifierStore.setState({ batchApprove: batchFn, batchReject: batchFn });
+
+      renderPage('/verifier/queue');
+      approveAll();
+
+      await waitFor(() => {
+        expect(screen.getByTestId('batch-summary')).toHaveTextContent('3 approved');
+      });
+      expect(screen.getByText('0 selected')).toBeInTheDocument();
     });
   });
 });

@@ -1,3 +1,4 @@
+import type { VaultSortBy, VaultSortOrder } from "../services/api";
 import type { Vault, VaultStatus } from "../types/vault";
 
 export type VaultScope = "all" | "mine" | "verifying";
@@ -194,4 +195,17 @@ export function sortVaults(vaults: Vault[], sort: VaultSort): Vault[] {
     // Stable tie-breaker
     return String(a.id).localeCompare(String(b.id));
   });
+}
+
+const BACKEND_SORT_FIELDS: Record<"deadline" | "amount" | "created", VaultSortBy> = {
+  deadline: "endTimestamp",
+  amount: "amount",
+  created: "createdAt",
+};
+
+/** Map a URL sort key ("-amount") to the backend's `sortBy` / `sortOrder` pair. */
+export function toBackendSort(sort: VaultSort): { sortBy: VaultSortBy; sortOrder: VaultSortOrder } {
+  const isDesc = sort.startsWith("-");
+  const field = (isDesc ? sort.slice(1) : sort) as keyof typeof BACKEND_SORT_FIELDS;
+  return { sortBy: BACKEND_SORT_FIELDS[field], sortOrder: isDesc ? "desc" : "asc" };
 }

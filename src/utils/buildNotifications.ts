@@ -6,14 +6,15 @@ export type NotificationBuildPreferences = {
   vaultOverrides?: Record<string, boolean>;
 };
 
-const ACTIVITY_TYPES: Record<
+const ACTIVITY_TYPES: Partial<Record<
   VaultActivityRecord["type"],
   { type: NotificationItem["type"]; category: string; title: string; verb: string; urgent: boolean }
-> = {
+>> = {
   create: { type: "vault_created_successfully", category: "vault", title: "Vault Created", verb: "was created", urgent: false },
   validate: { type: "milestone_validated", category: "milestone", title: "Milestone Validated", verb: "was validated", urgent: false },
   release: { type: "funds_released", category: "funds", title: "Funds Released", verb: "released funds", urgent: false },
   redirect: { type: "funds_redirected", category: "funds", title: "Funds Redirected", verb: "redirected funds", urgent: true },
+  cancel: { type: "vault_cancelled", category: "vault", title: "Vault Cancelled", verb: "was cancelled", urgent: false },
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -50,7 +51,10 @@ export function buildNotifications(
     const mapping = ACTIVITY_TYPES[item.type as VaultActivityRecord["type"]];
     if (!mapping || typeof item.vault !== "string") continue;
 
-    const vault = validVaults.find((candidate) => candidate.name === item.vault);
+    const activityVaultId = typeof item.vaultId === "string" ? item.vaultId : undefined;
+    const vault = activityVaultId !== undefined
+      ? validVaults.find((candidate) => candidate.id === activityVaultId)
+      : validVaults.find((candidate) => candidate.name === item.vault);
     const vaultId = typeof vault?.id === "string" ? vault.id : undefined;
     if (!enabledFor(mapping.category, vaultId, preferences)) continue;
 

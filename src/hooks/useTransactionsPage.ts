@@ -26,12 +26,15 @@ export function useTransactionsPage({
   pageSize,
   cursor,
   enabled,
+  scope,
 }: {
   query: TransactionsApiQuery;
   page: number;
   pageSize: number;
   cursor?: string;
   enabled: boolean;
+  /** Extra cache scope (the connected network): changing it refetches instead of reusing pages. */
+  scope?: string;
 }) {
   const apiQuery = useMemo<TransactionsApiQuery>(() => ({
     type: query.type,
@@ -53,8 +56,8 @@ export function useTransactionsPage({
     query.vaultId,
   ]);
   const queryKey = useMemo(
-    () => JSON.stringify({ ...apiQuery, pageSize }),
-    [apiQuery, pageSize],
+    () => JSON.stringify({ ...apiQuery, pageSize, scope }),
+    [apiQuery, pageSize, scope],
   );
   const cursorHistory = useRef(new Map<string, Map<number, string | undefined>>());
   const pages = useRef(new Map<string, Map<number, TransactionsPageData>>());

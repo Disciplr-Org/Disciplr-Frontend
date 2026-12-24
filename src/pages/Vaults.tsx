@@ -5,7 +5,10 @@ import VaultCard from "../components/VaultCard";
 import { Pagination } from "../components/Pagination";
 import { WalletConnectButton } from "../components/Wallet/WalletConnectButton";
 import { useWallet } from "../context/WalletContext";
-import { listVaults } from "../services/vaultService";
+import { isApiEnabled, type VaultFilter } from "../services/api";
+import { isDemoModeActive } from "../services/demoMode";
+import { peek, subscribe } from "../services/queryCache";
+import { listVaults, listVaultsPage, vaultsPageCacheKey } from "../services/vaultService";
 import { vaultProgressPct } from "../utils/vaultLifecycle";
 import { paginate } from "../utils/paginate";
 import {
@@ -13,16 +16,23 @@ import {
   serializeVaultsQuery,
   filterVaults,
   sortVaults,
+  toBackendSort,
   VALID_SCOPES,
   VALID_STATUSES,
   VALID_SORTS,
-  PAGE_SIZE,
   type VaultScope,
   type VaultSort,
   type VaultStatusFilter,
 } from "../utils/vaultsQuery";
+import {
+  VAULTS_PAGE_SIZE_OPTIONS,
+  persistVaultsPageSize,
+  readVaultsPageSize,
+} from "../utils/pageSizePref";
 import type { Vault } from "../types/vault";
+import { useCachedQuery } from "../hooks/useCachedQuery";
 import { useOnRecovered } from "../hooks/useOnRecovered";
+import { useVaultsPage } from "../hooks/useVaultsPage";
 import { useT, type MessageKey } from "../i18n";
 
 const SCOPE_LABEL_KEYS: Record<VaultScope, MessageKey> = {
@@ -49,6 +59,9 @@ const STATUS_LABEL_KEYS: Record<VaultStatusFilter, MessageKey> = {
   cancelled: "vaults.status.cancelled",
 };
 
+const loadVaultsPage = (filter: VaultFilter, signal: AbortSignal) =>
+  listVaultsPage(filter, { signal });
+
 export default function Vaults() {
   const t = useT();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -57,10 +70,19 @@ export default function Vaults() {
   const queryState = useMemo(() => parseVaultsQuery(searchParams), [searchParams]);
   const { scope, status, q, sort, page } = queryState;
 
-  const [vaults, setVaults] = useState<Vault[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [reloadToken, setReloadToken] = useState(0);
+  const [pageSize, setPageSize] = useState(() => readVaultsPageSize());
+  // API mode asks the server for one sorted, filtered page. Fixture and demo
+  // mode, and the "verifying" scope (the API has no verifier filter), load the
+  // list and work on it client-side.
+  const serverPaging = isApiEnabled() && !isDemoModeActive() && scope !== "verifying";
+  // Vault list via the shared cached-query hook (#1807): subscribes to the
+  // "vaults" cache key so invalidateVaultCaches and focus/recovery
+  // revalidation refresh this view without a manual reload.
+  const { data: vaults, error: queryError, status: queryStatus, refetch } = useCachedQuery<Vault[]>(
+    "vaults",
+    () => listVaults(),
+    { enabled: !serverPaging },
+  );
 
   // Search input with 200ms debounce
   const [searchInput, setSearchInput] = useState(q);
@@ -78,6 +100,12 @@ export default function Vaults() {
     },
     [queryState, setSearchParams],
   );
+
+  const handlePageSizeChange = (size: number) => {
+    const nextSize = persistVaultsPageSize(size);
+    setPageSize(nextSize);
+    updateQueryParams({ page: 1 });
+  };
 
   const handleSearchChange = (value: string) => {
     setSearchInput(value);
@@ -101,64 +129,95 @@ export default function Vaults() {
   const normalizedUserAddress = isWalletConnected ? address?.trim() : null;
   const requiresWallet = scope === "mine" || scope === "verifying";
 
-  // Data fetching
+  const serverFilter = useMemo<VaultFilter>(
+    () => ({
+      ...(scope === "mine" && normalizedUserAddress ? { creator: normalizedUserAddress } : {}),
+      ...(status !== "all" ? { status } : {}),
+      page,
+      pageSize,
+      ...toBackendSort(sort),
+    }),
+    [scope, normalizedUserAddress, status, page, pageSize, sort],
+  );
+  const serverEnabled = serverPaging && (!requiresWallet || isWalletConnected);
+  const serverPage = useVaultsPage(loadVaultsPage, serverFilter, pageSize, serverEnabled);
+  const reloadServerPage = serverPage.retry;
+
+  // Refetch the page when a write (or a wallet switch) drops it from the cache.
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
+    if (!serverEnabled) return;
+    const key = vaultsPageCacheKey(serverFilter);
+    return subscribe(key, () => {
+      if (!peek(key)) reloadServerPage();
+    });
+  }, [serverEnabled, serverFilter, reloadServerPage]);
+  useOnRecovered(() => {
+    if (serverEnabled) reloadServerPage();
+  });
 
-    // listVaults has no creator filter; scope ("mine"/"verifying") is applied
-    // client-side by filterVaults below.
-    listVaults()
-      .then((loaded) => {
-        if (!cancelled) {
-          setVaults(loaded);
-          setLoading(false);
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Could not load vaults.");
-          setLoading(false);
-        }
-      });
+  const loading = serverPaging
+    ? serverEnabled && serverPage.status === "loading"
+    : queryStatus === "pending" && vaults === undefined;
+  const error = serverPaging
+    ? serverEnabled ? serverPage.error : null
+    : queryError ? queryError.message : null;
+  const retry = useCallback(() => {
+    if (serverPaging) reloadServerPage();
+    else void refetch();
+  }, [serverPaging, reloadServerPage, refetch]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [scope, normalizedUserAddress, reloadToken]);
-
-  const retry = () => {
-    setReloadToken((prev) => prev + 1);
-  };
+  // listVaults has no creator filter; scope ("mine"/"verifying") is applied
+  // client-side by filterVaults below. Fetching, caching, focus revalidation,
+  // and recovery revalidation are handled by useCachedQuery above.
 
   // Filter and sort
   const filteredVaults = useMemo(() => {
-    if (!vaults) return [];
     if (requiresWallet && !isWalletConnected) return [];
+    if (serverPaging) {
+      // Scope and status were applied by the server; it has no text search.
+      return filterVaults(serverPage.items, { scope: "all", status: "all", q });
+    }
+    if (!vaults) return [];
     return filterVaults(vaults, {
       scope,
       status,
       q,
       userAddress: normalizedUserAddress,
     });
-  }, [vaults, requiresWallet, isWalletConnected, scope, status, q, normalizedUserAddress]);
+  }, [serverPaging, serverPage.items, vaults, requiresWallet, isWalletConnected, scope, status, q, normalizedUserAddress]);
 
   const sortedVaults = useMemo(() => {
-    return sortVaults(filteredVaults, sort);
-  }, [filteredVaults, sort]);
+    return serverPaging ? filteredVaults : sortVaults(filteredVaults, sort);
+  }, [serverPaging, filteredVaults, sort]);
 
   // Paginate with clamping
   const paginationResult = useMemo(() => {
-    return paginate(sortedVaults, page, PAGE_SIZE);
-  }, [sortedVaults, page]);
+    if (serverPaging) {
+      return {
+        items: sortedVaults,
+        currentPage: page,
+        pageCount: Math.max(1, Math.ceil(serverPage.total / pageSize)),
+        totalItems: serverPage.total,
+        pageSize,
+      };
+    }
+    return paginate(sortedVaults, page, pageSize);
+  }, [serverPaging, serverPage.total, sortedVaults, page, pageSize]);
 
   // Clamp page in URL if requested page exceeds valid page count after filtering
   useEffect(() => {
+    if (serverPaging) {
+      // The server has no such page (any more): start over from page 1.
+      const settled = serverPage.status === "data" || serverPage.status === "empty";
+      if (serverEnabled && settled && page > paginationResult.pageCount) {
+        updateQueryParams({ page: 1 });
+      }
+      return;
+    }
     if (sortedVaults.length > 0 && page > paginationResult.pageCount) {
       updateQueryParams({ page: paginationResult.pageCount });
     }
-  }, [sortedVaults.length, page, paginationResult.pageCount, updateQueryParams]);
+  }, [serverPaging, serverEnabled, serverPage.status, sortedVaults.length, page, paginationResult.pageCount, updateQueryParams]);
 
   // Tab navigation with keyboard (arrow keys, Home, End)
   const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -187,9 +246,6 @@ export default function Vaults() {
     updateQueryParams({ status: nextStatus, page: 1 });
     tabButtonRefs.current[nextIndex]?.focus();
   };
-
-  // Refetch automatically when connectivity recovers.
-  useOnRecovered(retry);
 
   return (
     <div style={{ maxWidth: 1200, margin: "0 auto", padding: "var(--spacing-4)" }}>
@@ -281,7 +337,53 @@ export default function Vaults() {
             ))}
           </select>
         </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <label htmlFor="vault-page-size-select" style={{ fontSize: 14, color: "var(--muted)" }}>
+            Page size:
+          </label>
+          <select
+            id="vault-page-size-select"
+            value={pageSize}
+            onChange={(e) => handlePageSizeChange(Number(e.target.value))}
+            style={{
+              padding: "8px 12px",
+              borderRadius: "var(--radius)",
+              border: "1px solid var(--border)",
+              background: "var(--surface)",
+              color: "var(--text)",
+              font: "inherit",
+              fontSize: 14,
+            }}
+          >
+            {VAULTS_PAGE_SIZE_OPTIONS.map((size) => (
+              <option key={size} value={size}>
+                {size} per page
+              </option>
+            ))}
+          </select>
+          {!loading && !error && paginationResult.totalItems > 0 && (
+            <span
+              aria-live="polite"
+              style={{ fontSize: 14, color: "var(--muted)" }}
+            >
+              Showing{" "}
+              {(paginationResult.currentPage - 1) * paginationResult.pageSize + 1}
+              {"-"}
+              {Math.min(
+                paginationResult.currentPage * paginationResult.pageSize,
+                paginationResult.totalItems,
+              )}{" "}
+              of {paginationResult.totalItems}
+            </span>
+          )}
+        </div>
       </div>
+
+      {serverPaging && q.length > 0 && (
+        <p style={{ fontSize: 14, color: "var(--muted)", margin: "0 0 16px" }}>
+          Search only covers the vaults on this page.
+        </p>
+      )}
 
       {/* Status Filter Tabs */}
       <div
@@ -349,7 +451,7 @@ export default function Vaults() {
                 padding: "6px 16px",
                 borderRadius: "var(--radius)",
                 background: "var(--accent)",
-                color: "#fff",
+                color: "var(--accent-fg)",
                 border: "none",
                 cursor: "pointer",
                 font: "inherit",
@@ -420,6 +522,17 @@ export default function Vaults() {
                 {t("vaults.empty.cta")}
               </Link>
             </p>
+          </div>
+        )}
+
+        {/* A page search with no match must still allow moving to other pages */}
+        {!loading && !error && serverEnabled && filteredVaults.length === 0 && paginationResult.pageCount > 1 && (
+          <div style={{ marginTop: 24 }}>
+            <Pagination
+              pagination={paginationResult}
+              onPageChange={(newPage) => updateQueryParams({ page: newPage })}
+              ariaLabel={t("vaults.paginationAria")}
+            />
           </div>
         )}
 

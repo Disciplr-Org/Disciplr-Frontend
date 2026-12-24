@@ -34,6 +34,7 @@ export interface ApiVault {
   updatedAt: string;
   milestones: ApiMilestone[];
   activity?: ApiActivity[];
+  cancelledAt?: string;
 }
 
 export const DEMO_ADDRESS = 'GBVAQKGA5P4TIZSZJBS5AW3XNJOTYG6I3Y5CLIGCBBUZDHMVF7YE7XCQ';
@@ -99,12 +100,32 @@ interface QueuedFailure {
   path?: string | RegExp;
 }
 
+export interface ApiNotification {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  category: string;
+  isUrgent: boolean;
+  isRead: boolean;
+  timestamp: string;
+  activityId?: string;
+}
+
 export class FakeApi {
   private vaults: Map<string, ApiVault> = new Map();
   private transactions: ApiActivity[] = [];
+  private notifications: ApiNotification[] = [];
+  private approvals: Map<string, string[]> = new Map();
   private nextVaultIndex = 1;
   private failureQueue: QueuedFailure[] = [];
   private responseDelayMs = 0;
+  /** True while a POST /verifications/bulk request is being processed. */
+  private bulkInFlight = false;
+  /** Number of bulk verification requests served (for e2e assertions). */
+  private bulkCallCount = 0;
+  /** Idempotency key → previously returned vault id (for replay). */
+  private idempotencyCache: Map<string, string> = new Map();
 
   constructor(initialVaults: ApiVault[] = [createDefaultSeedVault()]) {
     this.reset(initialVaults);
@@ -113,9 +134,36 @@ export class FakeApi {
   public reset(initialVaults: ApiVault[] = [createDefaultSeedVault()]) {
     this.vaults.clear();
     this.transactions = [];
+    this.notifications = [
+      {
+        id: 'srv-ntf-1',
+        type: 'vault_created_successfully',
+        title: 'Server Vault Created',
+        message: 'Seed Active Vault was created on server.',
+        category: 'vault',
+        isUrgent: false,
+        isRead: false,
+        timestamp: '2026-10-02T10:00:00.000Z',
+        activityId: 'seed-act-1',
+      },
+      {
+        id: 'srv-ntf-2',
+        type: 'system_announcement',
+        title: 'Welcome to Disciplr',
+        message: 'Your server notification inbox is active.',
+        category: 'system',
+        isUrgent: false,
+        isRead: false,
+        timestamp: '2026-10-01T08:00:00.000Z',
+      },
+    ];
+    this.approvals.clear();
+    this.idempotencyCache.clear();
     this.nextVaultIndex = 1;
     this.failureQueue = [];
     this.responseDelayMs = 0;
+    this.bulkInFlight = false;
+    this.bulkCallCount = 0;
 
     for (const v of initialVaults) {
       this.seedVault(v);
@@ -154,6 +202,11 @@ export class FakeApi {
   public getVault(id: string): ApiVault | undefined {
     const v = this.vaults.get(id);
     return v ? JSON.parse(JSON.stringify(v)) : undefined;
+  }
+
+  /** Number of POST /verifications/bulk requests served since reset. */
+  public getBulkCallCount(): number {
+    return this.bulkCallCount;
   }
 
   public async handleRoute(route: Route, request: Request) {
@@ -204,6 +257,23 @@ export class FakeApi {
     // 2. POST /vaults
     if (method === 'POST' && (path === '/vaults' || path === '/vaults/')) {
       const body = request.postDataJSON();
+      const idempotencyKey = request.headers()['idempotency-key'];
+
+      // Replay: return the original vault for a repeated idempotency key.
+      if (idempotencyKey) {
+        const existingId = this.idempotencyCache.get(idempotencyKey);
+        if (existingId) {
+          const existing = this.vaults.get(existingId);
+          if (existing) {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ data: existing }),
+            });
+          }
+        }
+      }
+
       const vaultId = `v-${Date.now()}-${this.nextVaultIndex++}`;
       const nowIso = new Date().toISOString();
 
@@ -246,10 +316,103 @@ export class FakeApi {
       this.vaults.set(vaultId, newVault);
       this.transactions.push(createTx);
 
+      // Cache the idempotency key so a replay returns the same vault.
+      if (idempotencyKey) {
+        this.idempotencyCache.set(idempotencyKey, vaultId);
+      }
+
       return route.fulfill({
         status: 201,
         contentType: 'application/json',
         body: JSON.stringify({ data: newVault }),
+      });
+    }
+
+    // 2b. GET /vaults/:id/milestones/:mId/approval-status
+    const approvalStatusMatch = path.match(/^\/vaults\/([^/]+)\/milestones\/([^/]+)\/approval-status$/);
+    if (method === 'GET' && approvalStatusMatch) {
+      const [, vaultIdRaw, milestoneIdRaw] = approvalStatusMatch;
+      const vault = this.vaults.get(decodeURIComponent(vaultIdRaw));
+      if (!vault) {
+        return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Vault not found' }) });
+      }
+      const milestone = vault.milestones.find((m) => m.id === decodeURIComponent(milestoneIdRaw));
+      if (!milestone) {
+        return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Milestone not found' }) });
+      }
+      const approvals = this.approvals.get(`${vault.id}:${milestone.id}`) ?? [];
+      const threshold = (vault as ApiVault & { approvalThreshold?: number }).approvalThreshold ?? 1;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: {
+            milestone,
+            approvalStatus: {
+              approvedCount: approvals.length,
+              approvalThreshold: threshold,
+              isApproved: approvals.length >= threshold,
+              approvals,
+            },
+          },
+        }),
+      });
+    }
+
+    // 2c. POST /vaults/:id/milestones/:mId/approve
+    const approveMatch = path.match(/^\/vaults\/([^/]+)\/milestones\/([^/]+)\/approve$/);
+    if (method === 'POST' && approveMatch) {
+      const [, vaultIdRaw, milestoneIdRaw] = approveMatch;
+      const vault = this.vaults.get(decodeURIComponent(vaultIdRaw));
+      if (!vault) {
+        return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Vault not found' }) });
+      }
+      const milestone = vault.milestones.find((m) => m.id === decodeURIComponent(milestoneIdRaw));
+      if (!milestone) {
+        return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Milestone not found' }) });
+      }
+      const body = request.postDataJSON() as { verifier?: string };
+      const verifier = body?.verifier || DEMO_ADDRESS;
+      const key = `${vault.id}:${milestone.id}`;
+      const approvals = this.approvals.get(key) ?? [];
+      if (approvals.includes(verifier)) {
+        return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'Already approved by this verifier' }) });
+      }
+      approvals.push(verifier);
+      this.approvals.set(key, approvals);
+      const threshold = (vault as ApiVault & { approvalThreshold?: number }).approvalThreshold ?? 1;
+      const isApproved = approvals.length >= threshold;
+      if (isApproved) {
+        milestone.status = 'completed';
+        const nowIso = new Date().toISOString();
+        vault.updatedAt = nowIso;
+        const validateTx: ApiActivity = {
+          id: `tx-approve-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          type: 'validate',
+          vaultId: vault.id,
+          amount: milestone.amount,
+          status: 'confirmed',
+          hash: `0xapprove${milestone.id.replace(/[^a-zA-Z0-9]/g, '')}000000000000000000`,
+          memo: `Validated milestone: ${milestone.title}`,
+          createdAt: nowIso,
+        };
+        this.transactions.push(validateTx);
+        vault.activity = vault.activity ? [...vault.activity, validateTx] : [validateTx];
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: {
+            milestone,
+            approvalStatus: {
+              approvedCount: approvals.length,
+              approvalThreshold: threshold,
+              isApproved,
+              approvals,
+            },
+          },
+        }),
       });
     }
 
@@ -354,9 +517,53 @@ export class FakeApi {
       });
     }
 
+    // 4b. POST /vaults/:id/cancel (creator cancellation - funds return to the creator)
+    const cancelMatch = path.match(/^\/vaults\/([^/]+)\/cancel$/);
+    if (method === 'POST' && cancelMatch) {
+      const [, vaultId] = cancelMatch;
+      const vault = this.vaults.get(decodeURIComponent(vaultId));
+      if (!vault) {
+        return route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Vault not found' }),
+        });
+      }
+      if (vault.status === 'cancelled') {
+        return route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'already_cancelled' }),
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      vault.status = 'cancelled';
+      vault.cancelledAt = nowIso;
+      vault.updatedAt = nowIso;
+
+      const refundTx: ApiActivity = {
+        id: `tx-cancel-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        type: 'redirect',
+        vaultId: vault.id,
+        amount: vault.amount,
+        status: 'confirmed',
+        hash: `0xcancel${vault.id.replace(/[^a-zA-Z0-9]/g, '')}0000000000000`,
+        memo: `Funds returned to creator for vault: ${vault.name}`,
+        createdAt: nowIso,
+      };
+      this.transactions.push(refundTx);
+      vault.activity = vault.activity ? [...vault.activity, refundTx] : [refundTx];
+
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: vault }),
+      });
+    }
+
     // 5. GET /vaults/:id
-    const singleVaultMatch = path.match(/^\/vaults\/([^/]+)$/);
-    if (method === 'GET' && singleVaultMatch) {
+    const singleVaultMatch = path.match(/^\/vaults\/([^/]+)$/);    if (method === 'GET' && singleVaultMatch) {
       const [, vaultId] = singleVaultMatch;
       const vault = this.vaults.get(decodeURIComponent(vaultId));
       if (!vault) {
@@ -420,6 +627,274 @@ export class FakeApi {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ data: { displayCurrency: 'USD' } }),
+      });
+    }
+
+    // 9. GET /notifications
+    if (method === 'GET' && (path === '/notifications' || path === '/notifications/')) {
+      const status = url.searchParams.get('status') ?? 'all';
+      const cursor = url.searchParams.get('cursor');
+      const limit = Number(url.searchParams.get('limit') ?? '50') || 50;
+
+      let filtered = [...this.notifications];
+      if (status === 'unread') filtered = filtered.filter((n) => !n.isRead);
+      if (status === 'read') filtered = filtered.filter((n) => n.isRead);
+
+      const startIdx = cursor ? Math.max(0, filtered.findIndex((n) => n.id === cursor) + 1) : 0;
+      const items = filtered.slice(startIdx, startIdx + limit);
+      const hasMore = startIdx + limit < filtered.length;
+      const nextCursor = hasMore ? items[items.length - 1]?.id ?? null : null;
+
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: { items, nextCursor } }),
+      });
+    }
+
+    // 10. POST /notifications/read-all
+    if (method === 'POST' && path === '/notifications/read-all') {
+      this.notifications = this.notifications.map((n) => ({ ...n, isRead: true }));
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: { updated: this.notifications.length } }),
+      });
+    }
+
+    // 11. PATCH /notifications/:id/read
+    const readMatch = path.match(/^\/notifications\/([^/]+)\/read$/);
+    if (method === 'PATCH' && readMatch) {
+      const id = decodeURIComponent(readMatch[1]);
+      const target = this.notifications.find((n) => n.id === id);
+      if (!target) {
+        return route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Notification not found' }),
+        });
+      }
+      target.isRead = true;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: target }),
+      });
+    }
+
+    // 12. API Keys: GET /api/api-keys, POST /api/api-keys, POST /api/api-keys/:id/rotate, POST /api/api-keys/:id/revoke
+    if (method === 'GET' && path === '/api-keys') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          apiKeys: [
+            {
+              id: 'key-1',
+              label: 'Analytics Reader',
+              scopes: ['analytics:read'],
+              createdAt: '2026-01-10T10:00:00.000Z',
+              lastUsedAt: '2026-01-12T12:00:00.000Z',
+              status: 'active',
+            },
+          ],
+        }),
+      });
+    }
+
+    if (method === 'POST' && path === '/api-keys') {
+      const body = request.postDataJSON() as { label?: string; scopes?: string[] } | null;
+      return route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          apiKey: {
+            id: 'key-2',
+            label: body?.label ?? 'New Key',
+            scopes: body?.scopes ?? ['analytics:read'],
+            createdAt: new Date().toISOString(),
+            lastUsedAt: null,
+            status: 'active',
+          },
+          secret: 'dsk_live_fake_created_secret_12345',
+        }),
+      });
+    }
+
+    const rotateKeyMatch = path.match(/^\/api-keys\/([^/]+)\/rotate$/);
+    if (method === 'POST' && rotateKeyMatch) {
+      const id = decodeURIComponent(rotateKeyMatch[1]);
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          apiKey: {
+            id,
+            label: 'Analytics Reader',
+            scopes: ['analytics:read'],
+            createdAt: '2026-01-10T10:00:00.000Z',
+            lastUsedAt: new Date().toISOString(),
+            status: 'active',
+          },
+          secret: 'dsk_live_fake_rotated_secret_67890',
+        }),
+      });
+    }
+
+    const revokeKeyMatch = path.match(/^\/api-keys\/([^/]+)\/revoke$/);
+    if (method === 'POST' && revokeKeyMatch) {
+      const id = decodeURIComponent(revokeKeyMatch[1]);
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          apiKey: {
+            id,
+            label: 'Analytics Reader',
+            scopes: ['analytics:read'],
+            createdAt: '2026-01-10T10:00:00.000Z',
+            lastUsedAt: '2026-01-12T12:00:00.000Z',
+            status: 'revoked',
+          },
+        }),
+      });
+    }
+
+    // 12. POST /verifications/bulk (bulk approve/reject of milestones)
+    if (method === 'POST' && (path === '/verifications/bulk' || path === '/verifications/bulk/')) {
+      const body = request.postDataJSON() as {
+        items?: Array<{ vaultId: string; milestoneId: string; decision: 'approve' | 'reject' }>;
+      };
+      const items = Array.isArray(body.items) ? body.items : [];
+
+      // Backend contract: reject batches above MAX_BATCH_SIZE and reject a
+      // concurrent bulk call from the same verifier.
+      if (items.length > 100) {
+        return route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Bulk batch exceeds the maximum size of 100 items.' }),
+        });
+      }
+      if (this.bulkInFlight) {
+        return route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'A bulk verification request is already in progress.' }),
+        });
+      }
+
+      this.bulkInFlight = true;
+      this.bulkCallCount += 1;
+      const results = items.map((item) => {
+        const vault = this.vaults.get(decodeURIComponent(item.vaultId));
+        if (!vault) {
+          return { milestoneId: item.milestoneId, ok: false, error: 'Vault not found' };
+        }
+        const milestone = vault.milestones.find(
+          (m) => m.id === decodeURIComponent(item.milestoneId),
+        );
+        if (!milestone) {
+          return { milestoneId: item.milestoneId, ok: false, error: 'Milestone not found' };
+        }
+
+        const nowIso = new Date().toISOString();
+        if (item.decision === 'reject') {
+          vault.status = 'failed';
+          vault.updatedAt = nowIso;
+        } else {
+          milestone.status = 'completed';
+          vault.updatedAt = nowIso;
+          const validateTx: ApiActivity = {
+            id: `tx-bulk-${Date.now()}-${Math.floor(Math.random() * 100000)}`,
+            type: 'validate',
+            vaultId: vault.id,
+            amount: milestone.amount,
+            status: 'confirmed',
+            hash: `0xbulk${milestone.id.replace(/[^a-zA-Z0-9]/g, '')}000000000000000000`,
+            memo: `Bulk validated milestone: ${milestone.title}`,
+            createdAt: nowIso,
+          };
+          this.transactions.push(validateTx);
+          vault.activity = vault.activity ? [...vault.activity, validateTx] : [validateTx];
+        }
+        return { milestoneId: item.milestoneId, ok: true };
+      });
+      this.bulkInFlight = false;
+
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: results }),
+      });
+    }
+
+    // 12. POST /verifications/bulk (bulk approve/reject of milestones)
+    if (method === 'POST' && (path === '/verifications/bulk' || path === '/verifications/bulk/')) {
+      const body = request.postDataJSON() as {
+        items?: Array<{ vaultId: string; milestoneId: string; decision: 'approve' | 'reject' }>;
+      };
+      const items = Array.isArray(body.items) ? body.items : [];
+
+      // Backend contract: reject batches above MAX_BATCH_SIZE and reject a
+      // concurrent bulk call from the same verifier.
+      if (items.length > 100) {
+        return route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Bulk batch exceeds the maximum size of 100 items.' }),
+        });
+      }
+      if (this.bulkInFlight) {
+        return route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'A bulk verification request is already in progress.' }),
+        });
+      }
+
+      this.bulkInFlight = true;
+      this.bulkCallCount += 1;
+      const results = items.map((item) => {
+        const vault = this.vaults.get(decodeURIComponent(item.vaultId));
+        if (!vault) {
+          return { milestoneId: item.milestoneId, ok: false, error: 'Vault not found' };
+        }
+        const milestone = vault.milestones.find(
+          (m) => m.id === decodeURIComponent(item.milestoneId),
+        );
+        if (!milestone) {
+          return { milestoneId: item.milestoneId, ok: false, error: 'Milestone not found' };
+        }
+
+        const nowIso = new Date().toISOString();
+        if (item.decision === 'reject') {
+          vault.status = 'failed';
+          vault.updatedAt = nowIso;
+        } else {
+          milestone.status = 'completed';
+          vault.updatedAt = nowIso;
+          const validateTx: ApiActivity = {
+            id: `tx-bulk-${Date.now()}-${Math.floor(Math.random() * 100000)}`,
+            type: 'validate',
+            vaultId: vault.id,
+            amount: milestone.amount,
+            status: 'confirmed',
+            hash: `0xbulk${milestone.id.replace(/[^a-zA-Z0-9]/g, '')}000000000000000000`,
+            memo: `Bulk validated milestone: ${milestone.title}`,
+            createdAt: nowIso,
+          };
+          this.transactions.push(validateTx);
+          vault.activity = vault.activity ? [...vault.activity, validateTx] : [validateTx];
+        }
+        return { milestoneId: item.milestoneId, ok: true };
+      });
+      this.bulkInFlight = false;
+
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: results }),
       });
     }
 

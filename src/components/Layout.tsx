@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useReducer, useRef, useState, type HTMLAttributes } from "react";
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, type HTMLAttributes } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Menu } from "lucide-react";
 import { registerShortcut } from "../utils/shortcutRegistry";
@@ -8,7 +8,7 @@ import NavLink from "./NavLink";
 import { Text } from "./Text";
 import { TrustlineBanner } from "./TrustlineBanner";
 import { ConnectivityBanner } from "./ConnectivityBanner";
-import { initConnectivityListeners } from "../services/connectivity";
+import { initConnectivityListeners, useConnectivityStore } from "../services/connectivity";
 import NotificationBell from "./Notification/NotificationBell";
 import { ShortcutsHelp } from "./ShortcutsHelp";
 import ErrorBoundary from "./ErrorBoundary";
@@ -27,10 +27,13 @@ import {
 import { useBreakpoint } from "../utils/useBreakpoint";
 import RouteAnnouncer from "./RouteAnnouncer";
 import { useScrollRestoration } from "../hooks/useScrollRestoration";
+import { addBreadcrumb } from "../utils/breadcrumbs";
 import { usePushDelivery } from "../notifications/usePushDelivery";
 import { useNotificationSync } from "../hooks/useNotificationSync";
 import { hasActiveNavigationGuard } from "../utils/navigationGuard";
 import { ConfirmationModal } from "./ConfirmationModal";
+import { Badge } from "./Badge";
+import { useVerifierStore } from "../Zustand/Store";
 import "./Layout.css";
 
 interface LayoutProps {
@@ -59,6 +62,20 @@ export function isValidPathname(value: unknown): value is string {
 export default function Layout({ children }: LayoutProps) {
   const t = useT();
   const wallet = useOptionalWallet();
+  const verifierPendingCountSelector = useMemo(() => {
+    const walletAddress = wallet?.status === "connected" ? wallet.address : null;
+    return (state: ReturnType<typeof useVerifierStore.getState>) => {
+      if (!walletAddress || !Array.isArray(state.pendingValidations)) return 0;
+      const hasAssignmentData = state.pendingValidations.some(
+        (task) => Boolean(task.assignedVerifier),
+      );
+      return state.pendingValidations.filter(
+        (task) =>
+          !hasAssignmentData || task.assignedVerifier === walletAddress,
+      ).length;
+    };
+  }, [wallet?.address, wallet?.status]);
+  const verifierPendingCount = useVerifierStore(verifierPendingCountSelector);
   const isDemo = wallet?.isDemo ?? false;
   const resetDemo = wallet?.resetDemo ?? (() => {});
   // All drawer transitions flow through the reducer so open/close/toggle and
@@ -72,6 +89,13 @@ export default function Layout({ children }: LayoutProps) {
   const closeDrawer = useCallback(() => dispatchDrawer({ type: "CLOSE" }), []);
   const toggleDrawer = () => dispatchDrawer({ type: "TOGGLE"});
   const location = useLocation();
+  const visibleVerifierPendingCount = /^\/verifier\/queue\/?$/.test(location.pathname)
+    ? 0
+    : verifierPendingCount;
+  const showVerifierBadge = visibleVerifierPendingCount > 0;
+  const verifierAriaLabel = showVerifierBadge
+    ? `${t("nav.verifier")}, ${visibleVerifierPendingCount} pending validations`
+    : undefined;
   const focusPathnameRef = useRef(location.pathname);
   useScrollRestoration();
   const navigate = useNavigate();
@@ -124,6 +148,27 @@ export default function Layout({ children }: LayoutProps) {
 
   useEffect(() => {
     initConnectivityListeners();
+  }, []);
+
+  // Breadcrumbs (#1806): route changes and connectivity transitions leading up
+  // to an error report. Paths are normalised (`/vaults/:id`), so ids never leak.
+  useEffect(() => {
+    if (isValidPathname(location.pathname)) {
+      addBreadcrumb({ kind: "route", message: location.pathname });
+    }
+  }, [location.pathname]);
+
+  useEffect(() => {
+    let previous = useConnectivityStore.getState().status;
+    return useConnectivityStore.subscribe((state) => {
+      if (state.status === previous) return;
+      addBreadcrumb({
+        kind: "connectivity",
+        message: `connectivity ${previous} -> ${state.status}`,
+        detail: { from: previous, to: state.status },
+      });
+      previous = state.status;
+    });
   }, []);
 
   // Push delivery is mounted exactly once, here: a single subscriber owns the
@@ -324,17 +369,31 @@ export default function Layout({ children }: LayoutProps) {
               </Text>
             </NavLink>
 
-            <NavLink to="/verifier" className="header-link">
+            <NavLink
+              to="/verifier"
+              className="header-link verifier-nav-link"
+              ariaLabel={verifierAriaLabel}
+            >
               <Text role="caption" as="span">
                 {t("nav.verifier")}
               </Text>
+              {showVerifierBadge && (
+                <span aria-hidden="true">
+                  <Badge tone="info" size="sm">
+                    {visibleVerifierPendingCount > 99 ? "99+" : visibleVerifierPendingCount}
+                  </Badge>
+                </span>
+              )}
             </NavLink>
 
             <NavLink
               to="/analytics"
               className="header-link"
               aria-current={
-                location.pathname === "/analytics" ? "page" : undefined
+                location.pathname === "/analytics" ||
+                /^\/organizations\/[^/]+\/analytics\/?$/.test(location.pathname)
+                  ? "page"
+                  : undefined
               }
             >
               <Text role="caption" as="span">
@@ -355,6 +414,36 @@ export default function Layout({ children }: LayoutProps) {
             >
               <Text role="caption" as="span">
                 {t("nav.help")}
+              </Text>
+            </NavLink>
+
+            <NavLink
+              to="/settings/privacy"
+              className="header-link"
+              aria-current={location.pathname === "/settings/privacy" ? "page" : undefined}
+            >
+              <Text role="caption" as="span">
+                {t("nav.privacy")}
+              </Text>
+            </NavLink>
+
+            <NavLink
+              to="/settings/webhooks"
+              className="header-link"
+              aria-current={location.pathname === "/settings/webhooks" ? "page" : undefined}
+            >
+              <Text role="caption" as="span">
+                {t("nav.webhooks")}
+              </Text>
+            </NavLink>
+
+            <NavLink
+              to="/settings/api-keys"
+              className="header-link"
+              aria-current={location.pathname === "/settings/api-keys" ? "page" : undefined}
+            >
+              <Text role="caption" as="span">
+                API Keys
               </Text>
             </NavLink>
 
@@ -405,7 +494,11 @@ export default function Layout({ children }: LayoutProps) {
         >
           <Menu size={24} aria-hidden="true" />
         </button>
-        <MobileDrawer isOpen={effectiveDrawerIsOpen} onClose={closeDrawer} />
+        <MobileDrawer
+          isOpen={effectiveDrawerIsOpen}
+          onClose={closeDrawer}
+          pendingValidationCount={visibleVerifierPendingCount}
+        />
       </header>
       <ConnectivityBanner />
       {isDemo && (

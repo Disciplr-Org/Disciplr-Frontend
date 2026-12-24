@@ -3,12 +3,16 @@ import {
   ApiError,
   FALLBACK_ACTIVITY_TYPE,
   apiGetVault,
+  apiGetOrgAnalytics,
+  apiGetOrgRisk,
   apiListActivity,
   apiListTransactionsPage,
   apiListVaults,
   apiStats,
   parseApiActivity,
   parseApiMilestone,
+  parseApiOrgAnalytics,
+  parseApiOrgRiskAnalytics,
   parseApiTransactionsPage,
   parseApiStats,
   parseApiVault,
@@ -108,12 +112,54 @@ describe("api.ts runtime validation guards", () => {
   it("parseApiActivity accepts unknown type strings for fallback mapping and rejects NaN amounts", () => {
     expect(parseApiActivity(makeRawActivity({ type: "weird" })).ok).toBe(true);
     expect(parseApiActivity(makeRawActivity({ amount: "not-a-number" })).ok).toBe(false);
+    const withFee = parseApiActivity(makeRawActivity({ amount: "0.1234567", fee: "0.0000001" }));
+    expect(withFee.ok && withFee.value.amount).toBe("0.1234567");
+    expect(withFee.ok && withFee.value.fee).toBe("0.0000001");
   });
 
   it("parseApiStats validates numeric fields and nullable successRate", () => {
     expect(parseApiStats(makeRawStats()).ok).toBe(true);
     expect(parseApiStats(makeRawStats({ successRate: null })).ok).toBe(true);
     expect(parseApiStats(makeRawStats({ totalVaults: "5" })).ok).toBe(false);
+  });
+
+  it("parses organization analytics ratios and rejects invalid percentages", () => {
+    const raw = {
+      orgId: "org-1",
+      analytics: {
+        totalCapital: "1200.5",
+        successRate: 0.75,
+        activeVaults: 1,
+        completedVaults: 3,
+        failedVaults: 1,
+      },
+      teamPerformance: [
+        { creator: "GCREATOR", vaultCount: 2, totalAmount: "500", successRate: 0.5 },
+      ],
+      generatedAt: "2026-12-23T00:00:00.000Z",
+    };
+
+    expect(parseApiOrgAnalytics(raw).ok).toBe(true);
+    expect(parseApiOrgAnalytics({
+      ...raw,
+      analytics: { ...raw.analytics, successRate: 75 },
+    }).ok).toBe(false);
+  });
+
+  it("parses organization risk analytics", () => {
+    expect(parseApiOrgRiskAnalytics({
+      orgId: "org-1",
+      generatedAt: "2026-12-23T00:00:00.000Z",
+      range: { startDate: "2026-11-23T00:00:00.000Z", endDate: "2026-12-23T00:00:00.000Z" },
+      analytics: {
+        totalVaults: 5,
+        activeVaults: 1,
+        resolvedVaults: 4,
+        slashedVaults: 1,
+        slashRate: 0.25,
+        capitalAtRisk: "500",
+      },
+    }).ok).toBe(true);
   });
 });
 
@@ -216,6 +262,27 @@ describe("API readers runtime validation", () => {
     expect(parseApiTransactionsPage({ ...raw, pagination: {} }).ok).toBe(false);
   });
 
+  it("apiListActivity maps type: 'weird' to the documented fallback and rejects { data: 'oops' } with ApiError", async () => {
+    const pageResponse = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+    const pagination = { has_more: false, next_cursor: null, count: 1 };
+    fetchMock.mockResolvedValueOnce(pageResponse({
+      data: [{ id: "act-weird", vault_id: "vault-1", type: "weird", amount: "100", created_at: "2026-12-23T00:00:00.000Z" }],
+      pagination,
+    }));
+
+    const activities = await apiListActivity();
+    expect(activities).toHaveLength(1);
+    expect(activities[0].type).toBe(FALLBACK_ACTIVITY_TYPE);
+    expect(activities[0].fee).toBeNull();
+    expect(activities[0].amountExact).toBe("100");
+
+    fetchMock.mockResolvedValueOnce(pageResponse({ data: "oops", pagination }));
+    await expect(apiListActivity()).rejects.toMatchObject({
+      name: "ApiError",
+      status: 502,
+    });
+  });
+
   it("loads transaction pages with encoded filters and lists all pages without downloading vaults", async () => {
     const directResponse = (body: unknown) => ({
       ok: true,
@@ -264,6 +331,37 @@ describe("API readers runtime validation", () => {
     await expect(apiStats()).rejects.toMatchObject({
       name: "ApiError",
       status: 502,
+    });
+
+    it("reads direct organization analytics responses and applies risk date bounds", async () => {
+      const directResponse = (data: unknown) => ({
+        ok: true,
+        status: 200,
+        json: async () => data,
+      }) as Response;
+      fetchMock
+        .mockResolvedValueOnce(directResponse({
+          orgId: "org-1",
+          analytics: { totalCapital: "1200", successRate: 1, activeVaults: 1, completedVaults: 1, failedVaults: 0 },
+          teamPerformance: [],
+          generatedAt: "2026-12-23T00:00:00.000Z",
+        }))
+        .mockResolvedValueOnce(directResponse({
+          orgId: "org-1",
+          generatedAt: "2026-12-23T00:00:00.000Z",
+          range: { startDate: "2026-12-01T00:00:00.000Z", endDate: "2026-12-23T23:59:59.999Z" },
+          analytics: { totalVaults: 1, activeVaults: 0, resolvedVaults: 1, slashedVaults: 0, slashRate: 0, capitalAtRisk: "0" },
+        }));
+
+      await expect(apiGetOrgAnalytics("org-1")).resolves.toMatchObject({ orgId: "org-1" });
+      await expect(apiGetOrgRisk("org-1", {
+        from: "2026-12-01T00:00:00.000Z",
+        to: "2026-12-23T23:59:59.999Z",
+      })).resolves.toMatchObject({ orgId: "org-1" });
+
+      expect(fetchMock.mock.calls[0][0]).toBe("https://api.example.test/api/organizations/org-1/analytics");
+      expect(String(fetchMock.mock.calls[1][0])).toContain("startDate=2026-12-01T00%3A00%3A00.000Z");
+      expect(String(fetchMock.mock.calls[1][0])).toContain("endDate=2026-12-23T23%3A59%3A59.999Z");
     });
   });
 });

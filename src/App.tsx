@@ -21,10 +21,16 @@ import NotFound from './pages/NotFound'
 import Vaults from './pages/Vaults'
 import Transactions from './pages/Transactions'
 import Docs from './pages/Docs'
+import { UpdatePrompt } from './components/UpdatePrompt'
+import { useState, useEffect } from 'react'
+import { registerServiceWorker } from './utils/serviceWorker'
 
 const Analytics = lazy(() => import('./pages/Analytics'))
 const Notification = lazy(() => import('./pages/Notification'))
 const NotificationSettings = lazy(() => import('./pages/NotificationSettings'))
+const PrivacySettings = lazy(() => import('./pages/PrivacySettings'))
+const Webhooks = lazy(() => import('./pages/Webhooks'))
+const ApiKeys = lazy(() => import('./pages/ApiKeys'))
 const VaultTransactions = lazy(() => import('./pages/VaultTransactions'))
 const HelpArticle = lazy(() => import('./pages/HelpArticle'))
 
@@ -37,7 +43,7 @@ const PageFallback = <Skeleton className="w-full h-screen" />
 
 /**
  * Route authorization invariant:
- * - Routes that mutate or expose wallet-scoped state MUST be wrapped in
+ * - Routes that mutate or expose wallet/org-scoped state MUST be wrapped in
  *   <RequireWallet /> so unauthenticated users cannot reach them.
  * - Routes that are read-only/public MUST NOT be wrapped, so they remain
  *   reachable without a connected wallet.
@@ -68,11 +74,12 @@ function LazyRoute({ children }: ProtectedRouteProps) {
 /**
  * Route table invariants (regression coverage in src/App.test.tsx):
  * 1. Protected paths: /vaults/create, /verifier/queue,
- *    /verifier/queue/:vaultId. These require a connected wallet.
+ *    /verifier/queue/:vaultId, /organizations/:orgId/analytics. These require
+ *    a connected wallet.
  * 2. Public paths: /, /dashboard, /vaults, /vaults/:id, /vaults/:id/transactions,
  *    /transactions, /verifier, /verifier/history, /help, /help/search.
- * 3. Lazy paths: /analytics, /notifications, /notifications/settings,
- *    /vaults/:id/transactions.
+ * 3. Lazy paths: /analytics, /organizations/:orgId/analytics, /notifications,
+ *    /notifications/settings, /vaults/:id/transactions.
  * 4. Unknown paths fall through to NotFound (deterministic 404).
  * 5. Route order matters: more specific paths must be declared before
  *    wildcard/param routes that could shadow them.
@@ -81,6 +88,10 @@ const PROTECTED_PATHS = [
   '/vaults/create',
   '/verifier/queue',
   '/verifier/queue/:vaultId',
+  '/settings/privacy',
+  '/settings/webhooks',
+  '/settings/api-keys',
+  '/organizations/:orgId/analytics',
 ] as const
 
 // Wrap a route's page element in a per-route ErrorBoundary so that an
@@ -104,12 +115,21 @@ export function RouteErrorBoundary({ children }: { children: ReactNode }) {
 }
 
 export default function App() {
+  const [swUpdateAvailable, setSwUpdateAvailable] = useState(false)
+
+  // Register the service worker update listener once at the top of the tree.
+  // This is idempotent — registerServiceWorker is a no-op in dev.
+  useEffect(() => {
+    registerServiceWorker(() => setSwUpdateAvailable(true))
+  }, [])
+
   return (
     <LocaleProvider>
       <ThemeProvider>
       <WalletProvider>
         <AppConfigProvider>
           <BrowserRouter>
+            <UpdatePrompt updateAvailable={swUpdateAvailable} />
             <Layout>
               <Routes>
                 <Route path="/" element={<RouteErrorBoundary><Home /></RouteErrorBoundary>} />
@@ -156,6 +176,18 @@ export default function App() {
                   }
                 />
                 <Route
+                  path="/organizations/:orgId/analytics"
+                  element={
+                    <RouteErrorBoundary>
+                      <LazyRoute>
+                        <ProtectedRoute routeKey="/organizations/:orgId/analytics">
+                          <Analytics />
+                        </ProtectedRoute>
+                      </LazyRoute>
+                    </RouteErrorBoundary>
+                  }
+                />
+                <Route
                   path="/notifications"
                   element={
                     <RouteErrorBoundary>
@@ -172,6 +204,42 @@ export default function App() {
                       <LazyRoute>
                         <NotificationSettings />
                       </LazyRoute>
+                    </RouteErrorBoundary>
+                  }
+                />
+                <Route
+                  path="/settings/privacy"
+                  element={
+                    <RouteErrorBoundary>
+                      <ProtectedRoute routeKey="/settings/privacy">
+                        <LazyRoute>
+                          <PrivacySettings />
+                        </LazyRoute>
+                      </ProtectedRoute>
+                    </RouteErrorBoundary>
+                  }
+                />
+                <Route
+                  path="/settings/webhooks"
+                  element={
+                    <RouteErrorBoundary>
+                      <ProtectedRoute routeKey="/settings/webhooks">
+                        <LazyRoute>
+                          <Webhooks />
+                        </LazyRoute>
+                      </ProtectedRoute>
+                    </RouteErrorBoundary>
+                  }
+                />
+                <Route
+                  path="/settings/api-keys"
+                  element={
+                    <RouteErrorBoundary>
+                      <ProtectedRoute routeKey="/settings/api-keys">
+                        <LazyRoute>
+                          <ApiKeys />
+                        </LazyRoute>
+                      </ProtectedRoute>
                     </RouteErrorBoundary>
                   }
                 />

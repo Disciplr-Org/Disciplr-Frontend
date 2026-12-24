@@ -5,30 +5,15 @@ import type { Vault } from "../types/vault";
 import { formatDateTime, formatUsdc } from "../utils/format";
 import { isApiEnabled } from "../services/api";
 import { useConnectivityStore } from "../services/connectivity";
+import { useT } from "../i18n";
 
 export interface CreateVaultReviewMilestone {
   title: string;
   criteria: string;
+  amount?: string;
+  dueDate?: string;
 }
 
-/**
- * Props for the CreateVaultReview component.
- * 
- * @property amount - The vault amount in USDC. Must not be empty.
- * @property deadline - ISO datetime string for the vault deadline. Must not be empty.
- * @property successAddress - Destination address if milestones succeed. Must not be empty.
- * @property failureAddress - Destination address if milestones fail. Must not be empty.
- * @property verifierAddress - The address of the verifier.
- * @property milestone - (Optional) Legacy single milestone title.
- * @property milestones - (Optional) Array of milestone objects containing title and criteria.
- * @property isSubmitting - Disables interactions and shows a busy state when true.
- * @property submissionUncertain - Locks edits and confirmation while the create outcome is unresolved.
- * @property error - Error message to display to the user, announced to screen readers.
- * @property validationMessages - Safe server messages returned for a deterministic rejection.
- * @property onBack - Callback to return to the edit form.
- * @property onConfirm - Callback to submit the vault creation. Should be guarded against duplicate calls in the parent.
- * @property onCheckAgain - Retries reconciliation after an unknown create outcome.
- */
 interface CreateVaultReviewProps {
   name: string;
   amount: string;
@@ -56,12 +41,6 @@ interface CreateVaultReviewProps {
   onCheckAgain?: () => void;
 }
 
-/**
- * Renders a review screen for vault creation.
- * Enforces boundary invariants for all required vault details.
- * If required data is missing, an accessible error state is displayed prompting the user to go back.
- * Handles loading (isSubmitting) and error states with appropriate ARIA attributes for screen readers.
- */
 export function CreateVaultReview({
   name,
   amount,
@@ -82,8 +61,9 @@ export function CreateVaultReview({
   onConfirm,
   onCheckAgain,
 }: CreateVaultReviewProps) {
+  const t = useT();
   const connectivityStatus = useConnectivityStore((state) => state.status);
-  const isDegraded = isApiEnabled() && connectivityStatus !== 'online';
+  const isDegraded = isApiEnabled() && connectivityStatus !== "online";
 
   // Invariant validation for boundary conditions
   const isMissingData =
@@ -106,10 +86,10 @@ export function CreateVaultReview({
         }}
       >
         <Text role="display" as="h2" style={{ color: "var(--danger)" }}>
-          Incomplete Vault Details
+          {t("createVault.review.incompleteTitle")}
         </Text>
         <Text role="body" as="p">
-          Missing required vault details. Please go back and complete the form.
+          {t("createVault.review.incompleteBody")}
         </Text>
         <button
           type="button"
@@ -125,7 +105,7 @@ export function CreateVaultReview({
           }}
         >
           <Text role="caption" as="span">
-            Back to edit
+            {t("createVault.review.backToEdit")}
           </Text>
         </button>
       </div>
@@ -155,40 +135,33 @@ export function CreateVaultReview({
       }}
     >
       <Text role="display" as="h2" style={{ marginBottom: "0.25rem" }}>
-        Review Vault Details
+        {t("createVault.review.title")}
       </Text>
       <Text role="body" as="p" style={{ color: "var(--muted)" }}>
-        Confirm the vault details before creating it. This action is
-        irreversible once submitted.
+        {t("createVault.review.description")}
       </Text>
 
       <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-        <div
-          style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}
-        >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
           <Text role="caption" as="span" style={{ color: "var(--muted)" }}>
-            Vault name
+            {t("createVault.review.vaultName")}
           </Text>
           <Text role="body" as="p">
             {name}
           </Text>
         </div>
-        <div
-          style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}
-        >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
           <Text role="caption" as="span" style={{ color: "var(--muted)" }}>
-            Amount (USDC)
+            {t("createVault.review.amount")}
           </Text>
           <Text role="body" as="p">
             {formatUsdc(amount)}
           </Text>
         </div>
 
-        <div
-          style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}
-        >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
           <Text role="caption" as="span" style={{ color: "var(--muted)" }}>
-            Deadline
+            {t("createVault.review.deadline")}
           </Text>
           <Text role="body" as="p">
             {(() => {
@@ -199,41 +172,32 @@ export function CreateVaultReview({
           </Text>
         </div>
 
-        <div
-          style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}
-        >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
           <Text role="caption" as="span" style={{ color: "var(--muted)" }}>
-            Success destination (If you succeed, funds go to …)
+            {t("createVault.review.successDestination")}
           </Text>
           <AddressDisplay address={successAddress} />
         </div>
-        <div
-          style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}
-        >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
           <Text role="caption" as="span" style={{ color: "var(--muted)" }}>
-            Failure destination (If you fail, funds go to …)
+            {t("createVault.review.failureDestination")}
           </Text>
           <AddressDisplay address={failureAddress} />
         </div>
 
-
         {verifierAddress ? (
-          <div
-            style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}
-          >
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
             <Text role="caption" as="span" style={{ color: "var(--muted)" }}>
-              Verifier address
+              {t("createVault.review.verifierAddress")}
             </Text>
             <AddressDisplay address={verifierAddress} />
           </div>
         ) : null}
 
         {reviewMilestones.length > 0 ? (
-          <div
-            style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}
-          >
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
             <Text role="caption" as="span" style={{ color: "var(--muted)" }}>
-              Milestones
+              {t("createVault.review.milestones")}
             </Text>
             <ol
               style={{
@@ -250,12 +214,18 @@ export function CreateVaultReview({
                     {item.title}
                   </Text>
                   {item.criteria ? (
-                    <Text
-                      role="caption"
-                      as="p"
-                      style={{ color: "var(--muted)" }}
-                    >
+                    <Text role="caption" as="p" style={{ color: "var(--muted)" }}>
                       {item.criteria}
+                    </Text>
+                  ) : null}
+                  {item.amount ? (
+                    <Text role="caption" as="p" style={{ color: "var(--muted)" }}>
+                      Amount: {item.amount} USDC
+                    </Text>
+                  ) : null}
+                  {item.dueDate ? (
+                    <Text role="caption" as="p" style={{ color: "var(--muted)" }}>
+                      Due: {formatDateTime(item.dueDate)}
                     </Text>
                   ) : null}
                 </li>
@@ -297,15 +267,14 @@ export function CreateVaultReview({
           }}
         >
           <Text role="caption" as="p">
-            Vault creation was rejected. Review the server messages and edit the
-            details before trying again.
+            {t("createVault.review.serverRejected")}
           </Text>
           <ul style={{ margin: 0, paddingLeft: "1.25rem" }}>
             {validationMessages.map((message, index) => {
-              const field = getValidationField(message);
+              const fieldKey = getValidationFieldKey(message);
               return (
                 <li key={`${message}-${index}`}>
-                  {field ? <strong>{field}: </strong> : null}
+                  {fieldKey ? <strong>{t(fieldKey)}: </strong> : null}
                   {message}
                 </li>
               );
@@ -314,7 +283,7 @@ export function CreateVaultReview({
         </div>
       ) : null}
       {matchingVaults.length > 1 ? (
-        <ul aria-label="Matching vaults" style={{ margin: 0, paddingLeft: "1.25rem" }}>
+        <ul aria-label={t("createVault.review.matchingVaultsAria")} style={{ margin: 0, paddingLeft: "1.25rem" }}>
           {matchingVaults.map((vault) => (
             <li key={vault.id}>
               <Link to={`/vaults/${encodeURIComponent(vault.id)}`}>
@@ -325,7 +294,7 @@ export function CreateVaultReview({
         </ul>
       ) : null}
 
-      {isApiEnabled() && connectivityStatus !== 'online' ? (
+      {isApiEnabled() && connectivityStatus !== "online" ? (
         <div
           role="alert"
           style={{
@@ -338,9 +307,9 @@ export function CreateVaultReview({
           }}
         >
           <Text role="caption" as="p">
-            {connectivityStatus === 'offline'
-              ? 'You are currently offline. Actions are disabled until reconnected.'
-              : 'The Disciplr service is currently unavailable. Actions are disabled.'}
+            {connectivityStatus === "offline"
+              ? t("createVault.review.offlineNotice")
+              : t("createVault.review.unavailableNotice")}
           </Text>
         </div>
       ) : null}
@@ -362,7 +331,7 @@ export function CreateVaultReview({
           }}
         >
           <Text role="caption" as="span">
-            Back to edit
+            {t("createVault.review.backToEdit")}
           </Text>
         </button>
         <button
@@ -387,13 +356,13 @@ export function CreateVaultReview({
           <Text role="caption" as="span">
             {isSubmitting
               ? reconciliationState === "checking"
-                ? "Checking..."
-                : "Submitting..."
+                ? t("createVault.review.checking")
+                : t("createVault.review.submitting")
               : reconciliationState === "not-found"
-                ? "Try again"
+                ? t("createVault.review.tryAgain")
                 : submissionUncertain
-                  ? "Status unknown"
-                  : "Confirm Vault"}
+                  ? t("createVault.review.statusUnknown")
+                  : t("createVault.review.confirmVault")}
           </Text>
         </button>
       </div>
@@ -415,20 +384,20 @@ export function CreateVaultReview({
             opacity: !canCheckAgain || isSubmitting ? 0.7 : 1,
           }}
         >
-          Check again
+          {t("createVault.review.checkAgain")}
         </button>
       ) : null}
     </div>
   );
 }
 
-function getValidationField(message: string): string | undefined {
+function getValidationFieldKey(message: string) {
   const normalized = message.replace(/([a-z])([A-Z])/g, "$1 $2");
-  if (/\bverifier\b/i.test(normalized)) return "Verifier";
-  if (/\bamount\b/i.test(normalized)) return "Amount";
-  if (/\bdeadline\b|\bend\s*date\b/i.test(normalized)) return "Deadline";
-  if (/\bsuccess\s*(address|destination)\b/i.test(normalized)) return "Success destination";
-  if (/\bfailure\s*(address|destination)\b/i.test(normalized)) return "Failure destination";
-  if (/\bmilestone\b/i.test(normalized)) return "Milestone";
+  if (/\bverifier\b/i.test(normalized)) return "createVault.review.field.verifier" as const;
+  if (/\bamount\b/i.test(normalized)) return "createVault.review.field.amount" as const;
+  if (/\bdeadline\b|\bend\s*date\b/i.test(normalized)) return "createVault.review.field.deadline" as const;
+  if (/\bsuccess\s*(address|destination)\b/i.test(normalized)) return "createVault.review.field.successDestination" as const;
+  if (/\bfailure\s*(address|destination)\b/i.test(normalized)) return "createVault.review.field.failureDestination" as const;
+  if (/\bmilestone\b/i.test(normalized)) return "createVault.review.field.milestone" as const;
   return undefined;
 }
