@@ -59,6 +59,7 @@ function areResetKeysEqual(
 function ReferenceIdBox({ referenceId }: { referenceId: string }) {
   const t = useT()
   const { status, copy } = useCopyToClipboard()
+  const t = useOptionalT()
 
   return (
     <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-left text-sm">
@@ -80,10 +81,7 @@ function ReferenceIdBox({ referenceId }: { referenceId: string }) {
           aria-label="Copy reference ID"
           title={`Copy reference ID ${referenceId}`}
           className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-semibold"
-          style={{
-            color: 'var(--text-primary)',
-            background: 'transparent',
-          }}
+          style={{ color: 'var(--text-primary)', background: 'transparent' }}
         >
           Copy
         </button>
@@ -93,10 +91,7 @@ function ReferenceIdBox({ referenceId }: { referenceId: string }) {
         aria-live="polite"
         aria-atomic="true"
         className="mt-1 min-h-[1rem] text-xs"
-        style={{
-          color:
-            status === 'error' ? 'var(--danger)' : 'var(--text-secondary)',
-        }}
+        style={{ color: status === 'error' ? 'var(--danger)' : 'var(--text-secondary)' }}
       >
         {status === 'copied' && 'Copied'}
         {status === 'error' && 'Copy failed - select the ID manually'}
@@ -106,6 +101,7 @@ function ReferenceIdBox({ referenceId }: { referenceId: string }) {
 }
 
 interface ErrorFallbackProps {
+
   referenceId: string | null
   supportHref: string
   isPage: boolean

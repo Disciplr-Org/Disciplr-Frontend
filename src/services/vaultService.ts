@@ -29,16 +29,18 @@ import { normalizeEvidenceUrl } from "../utils/url";
 import {
   isApiEnabled,
   apiListVaults,
+  apiListVaultsPage,
   apiGetVault,
   apiCreateVault,
   apiValidateNextMilestone,
-  apiFailVault,
+  apiCancelVault,
   apiListPendingValidations,
   apiListValidationHistory,
   apiGetApprovalStatus,
   apiApproveMilestone,
   apiSubmitValidation,
   apiListActivity,
+  apiListTransactionsPage,
   apiListTransactions,
   apiStats,
   buildVaultQuery,
@@ -47,16 +49,19 @@ import {
   type ApiStats,
   type ApproveMilestoneInput,
   type ApproveMilestoneResult,
+  type ApiTransactionsPage,
   type VaultFilter,
+  type VaultsPage,
 } from "./api";
 import { getSession } from "../Zustand/sessionBoundary";
 import { toBackendNetworkId } from "../utils/networkMismatch";
 import { isDemoModeActive, setDemoMode } from "./demoMode";
+import type { TransactionsApiQuery } from "../utils/transactionsQuery";
 import {
   getDemoStore,
   demoCreateVault,
   demoValidateMilestone,
-  demoFailVault,
+  demoCancelVault,
   mergeDemoVaults,
   mergeDemoActivity,
   isDemoId,
@@ -172,7 +177,7 @@ export type { Vault, VaultTransaction };
 // data that is specific to the VaultTransactions explorer view.
 export interface VaultActivityRecord {
   id: string;
-  type: "create" | "validate" | "release" | "redirect" | "unknown";
+  type: "create" | "validate" | "release" | "redirect" | "cancel" | "unknown";
   vaultId?: string;
   vault: string;
   amount: number;
@@ -181,7 +186,7 @@ export interface VaultActivityRecord {
   feeExact?: string;
   block: number;
   hash: string;
-  status: "confirmed" | "pending" | "failed";
+  status?: "confirmed" | "pending" | "failed";
   from: string;
   to: string;
   timestamp: Date;
@@ -198,7 +203,7 @@ export { setDemoMode, isDemoModeActive };
 // when the real backend lands. Page components depend solely on the
 // Promise-based interface below and will need zero changes.
 
-export type { VaultFilter } from "./api";
+export type { VaultFilter, VaultsPage } from "./api";
 
 /**
  * Offline equivalent of the API's `?creator=&status=` query, for fixtures.
@@ -241,6 +246,36 @@ export async function listVaults(
     return filterVaults(mergeDemoVaults(baseVaults), filter);
   }
   return baseVaults;
+}
+
+/** Cache key of one server page. Starts with "vaults" so `invalidateVaultCaches` drops it. */
+export function vaultsPageCacheKey(filter?: VaultFilter): string {
+  return `vaults:page${buildVaultQuery(filter)}`;
+}
+
+/**
+ * One server-side page of vaults (API mode only). The cache key carries every
+ * query param. Pages are never served stale: past the freshness window the
+ * page is refetched before it is shown.
+ */
+export async function listVaultsPage(
+  filter: VaultFilter,
+  options: CacheOptions & { signal?: AbortSignal } = {},
+): Promise<VaultsPage> {
+  const { signal, ...cacheOptions } = options;
+  const load = () =>
+    cached(vaultsPageCacheKey(filter), () => apiListVaultsPage(filter, signal), {
+      maxAgeMs: 15_000,
+      ...cacheOptions,
+    });
+  try {
+    return await load();
+  } catch (error) {
+    // We may have joined an identical request that its own caller aborted.
+    const aborted = (error as { name?: unknown } | null)?.name === "AbortError";
+    if (aborted && signal && !signal.aborted) return load();
+    throw error;
+  }
 }
 
 /** Summary stats scoped to a creator (`GET /stats?creator=`); null offline. */
@@ -379,6 +414,28 @@ export function activityCacheKey(): string {
   return networkId ? `activity:${networkId}` : "activity";
 }
 
+export async function listTransactionsPage(
+  query: TransactionsApiQuery,
+  options: { cursor?: string; limit?: number; signal?: AbortSignal; resolveVaultNames?: boolean } = {},
+): Promise<ApiTransactionsPage> {
+  const page = await apiListTransactionsPage(query, options);
+  if (options.resolveVaultNames === false) return page;
+  const vaultIds = [...new Set(page.rows.flatMap((row) => row.vaultId ? [row.vaultId] : []))];
+  const vaults = await Promise.all(vaultIds.map((id) => getVault(id, {
+    force: false,
+    staleMs: 5 * 60_000,
+  })));
+  const names = new Map(vaultIds.map((id, index) => [id, vaults[index]?.name ?? id]));
+
+  return {
+    ...page,
+    rows: page.rows.map((row) => ({
+      ...row,
+      vault: row.vaultId ? names.get(row.vaultId) ?? row.vaultId : row.vault,
+    })),
+  };
+}
+
 /**
  * Return the rich activity feed used by the Transactions explorer page.
  * Merges demo overlay activity when demo mode is active.
@@ -437,6 +494,7 @@ export async function createVaultApi(vaultData: {
   failureAddress: string;
   evidenceUrl?: string;
   milestones: Omit<Milestone, "id" | "status">[];
+  idempotencyKey?: string;
 }): Promise<Vault> {
   // Creator acts as their own verifier unless the API is given another one.
   const created = await apiCreateVault({
@@ -448,6 +506,7 @@ export async function createVaultApi(vaultData: {
     successAddress: vaultData.successAddress,
     failureAddress: vaultData.failureAddress,
     milestones: vaultData.milestones,
+    idempotencyKey: vaultData.idempotencyKey,
   });
   invalidateVaultCaches(created.id);
   return created;
@@ -531,6 +590,7 @@ export async function createVault(vaultData: {
   failureAddress: string;
   evidenceUrl?: string;
   milestones: Omit<Milestone, "id" | "status">[];
+  idempotencyKey?: string;
 }): Promise<Vault> {
   if (!vaultData.name || vaultData.name.trim().length === 0) {
     throw new Error("Vault name is required.");
@@ -588,7 +648,7 @@ const submitVaultActionRunner = createSingleFlightRunner(
         return;
       }
       if (action === "cancel_vault") {
-        demoFailVault(vaultId, actingAddress, baseVault);
+        demoCancelVault(vaultId, actingAddress, baseVault);
         return;
       }
       throw new Error("Extending a deadline is not supported by the demo sandbox.");
@@ -606,7 +666,7 @@ const submitVaultActionRunner = createSingleFlightRunner(
         return;
       }
       if (action === "cancel_vault") {
-        await apiFailVault(vault, actingAddress);
+        await apiCancelVault(vaultId);
         invalidateVaultCaches(vaultId);
         return;
       }

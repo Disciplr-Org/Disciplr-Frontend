@@ -374,7 +374,7 @@ export function WalletProvider({ children, adapter = defaultFreighterAdapter }: 
             dispatch({ type: 'CONNECT_SUCCESS', payload: { address: pubKey, network: activeNetwork } });
             await fetchNetworkAndBalance(pubKey, seq, activeNetwork);
             if (!demoModeRef.current) {
-                void authSignIn(pubKey).catch(() => {
+                void authSignIn(pubKey)?.catch(() => {
                     // Leave session anonymous on auth failure; protected API calls will 401.
                 });
             }
@@ -428,6 +428,14 @@ export function WalletProvider({ children, adapter = defaultFreighterAdapter }: 
         }
 
         void fetchNetworkAndBalance(address, undefined, activeNetwork);
+
+        // Re-bind the session for the switched account (demo mode never calls /auth/*).
+        void authSignOut();
+        if (!demoModeRef.current) {
+            void authSignIn(address)?.catch(() => {
+                // sign-in failure leaves session anonymous; API calls will surface 401.
+            });
+        }
     }, [fetchNetworkAndBalance]);
 
     useWalletWatcher({
@@ -521,7 +529,7 @@ export function WalletProvider({ children, adapter = defaultFreighterAdapter }: 
                 dispatch({ type: 'CONNECT_SUCCESS', payload: { address: pubKey, network: activeNetwork } });
                 await fetchNetworkAndBalance(pubKey, seq, activeNetwork);
                 if (!demoModeRef.current) {
-                    void authSignIn(pubKey).catch(() => {
+                    void authSignIn(pubKey)?.catch(() => {
                         // Leave session anonymous on auth failure; protected API calls will 401.
                     });
                 }

@@ -224,39 +224,28 @@ describe("api request()", () => {
     );
   });
 
-  it("sends x-network-id: mainnet for a connected PUBLIC session and omits headers on /vaults in apiListActivity", async () => {
+  it("sends x-network-id: mainnet for a connected PUBLIC session in apiListActivity without loading /vaults", async () => {
     __setSessionForTests({
       address: VALID_STELLAR_ADDRESS,
       network: "PUBLIC",
     });
-    fetchMock
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: () => Promise.resolve({ data: [] }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: () => Promise.resolve({ data: [] }),
-      });
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ data: [], pagination: { has_more: false, next_cursor: null } }),
+    });
 
     await apiListActivity();
 
+    expect(fetchMock).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledWith(
-      "https://api.test/transactions",
+      expect.stringContaining("https://api.test/transactions?"),
       expect.objectContaining({
         headers: {
           "content-type": "application/json",
           "x-wallet-address": VALID_STELLAR_ADDRESS,
           "x-network-id": "mainnet",
         },
-      }),
-    );
-    expect(fetchMock).toHaveBeenCalledWith(
-      "https://api.test/vaults",
-      expect.objectContaining({
-        headers: { "content-type": "application/json" },
       }),
     );
   });

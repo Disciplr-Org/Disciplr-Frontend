@@ -4,6 +4,7 @@ import {
   serializeVaultsQuery,
   filterVaults,
   sortVaults,
+  toBackendSort,
   parseScope,
   parseStatus,
   parseSort,
@@ -275,5 +276,13 @@ describe("sortVaults stability and comparator", () => {
 
     const desc = sortVaults(list, "-created");
     expect(desc.map((v) => v.id)).toEqual(["vault-2", "vault-3", "vault-1"]);
+  });
+});
+
+describe("toBackendSort", () => {
+  it("maps URL sort keys to backend sort fields and order", () => {
+    expect(toBackendSort("-created")).toEqual({ sortBy: "createdAt", sortOrder: "desc" });
+    expect(toBackendSort("deadline")).toEqual({ sortBy: "endTimestamp", sortOrder: "asc" });
+    expect(toBackendSort("-amount")).toEqual({ sortBy: "amount", sortOrder: "desc" });
   });
 });

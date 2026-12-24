@@ -1,12 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { Text } from "../components/Text";
 import { Field } from "../components/Field";
-import {
-  exceedsBalance,
-  hasCreateVaultErrors,
-  validateCreateVault,
-} from "../utils/vaultValidation";
+import { exceedsBalance, validateCreateVault } from "../utils/vaultValidation";
 import { EvidenceUpload } from "../components/EvidenceUpload";
 import { CreateVaultReview } from "../components/CreateVaultReview";
 import { Modal } from "../components/Modal";
@@ -17,27 +13,15 @@ import {
   VerifierSection,
 } from "../components/CreateVaultSections";
 import { useCreateVaultForm } from "../hooks/useCreateVaultForm";
+import { useCreateVaultSubmit } from "../hooks/useCreateVaultSubmit";
+import { isApiEnabled } from "../services/api";
 import { useValidationMessage } from "../hooks/useValidationMessage";
-import { logger } from "../utils/logger";
 import { useWallet } from "../context/WalletContext";
 import {
   computeFutureDeadline,
   getPresetDays,
   getPresetLabel,
 } from "../utils/deadlinePresets";
-import { toUtcIso } from "../utils/format";
-import {
-  createVault,
-  CreateIntegrityError,
-  findRecentVaultByCreator,
-} from "../services/vaultService";
-import { ApiError, classifyCreateError, isApiEnabled } from "../services/api";
-import { normalizeEvidenceUrl } from "../utils/url";
-import { isNetworkMismatch, APP_EXPECTED_NETWORK } from "../utils/networkMismatch";
-import { isValidStellarAddress } from "../utils/stellarAddress";
-import { useToastStore } from "../Zustand/toastStore";
-import type { Vault } from "../types/vault";
-import { clearDraft } from "../utils/createVaultDraft";
 import {
   deleteUserTemplate,
   loadAllTemplates,
@@ -92,6 +76,8 @@ export default function CreateVault() {
     addMilestone,
     removeMilestone,
     moveMilestone,
+    autoSplitMilestones,
+    prefillDueDates,
     submit: handleSubmit,
   } = useCreateVaultForm(submissionUncertain);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -111,21 +97,6 @@ export default function CreateVault() {
   const [templateNameInput, setTemplateNameInput] = useState("");
   const [renamingTemplateId, setRenamingTemplateId] = useState<string | null>(null);
   const [renameTemplateInput, setRenameTemplateInput] = useState("");
-  const addressRef = useRef(address);
-  const reconciliationControllerRef = useRef<AbortController | null>(null);
-  const uncertainCreateRef = useRef<{
-    creator: string;
-    name: string;
-    amount: number;
-    since: number;
-  } | null>(null);
-  addressRef.current = address;
-
-  useEffect(() => {
-    if (!address) reconciliationControllerRef.current?.abort();
-    return () => reconciliationControllerRef.current?.abort();
-  }, [address]);
-
   const handleApplyTemplate = (template: VaultTemplate) => {
     const preset = template.deadlinePreset ?? null;
     setAmount(template.amount);
@@ -557,7 +528,7 @@ export default function CreateVault() {
           validationMessages={validationMessages}
           reconciliationState={reconciliationState}
           matchingVaults={matchingVaults}
-          canCheckAgain={Boolean(address && address === uncertainCreateRef.current?.creator)}
+          canCheckAgain={canCheckAgain}
           onBack={handleBackToEdit}
           onConfirm={handleConfirm}
           onCheckAgain={handleCheckAgain}
@@ -1116,11 +1087,14 @@ export default function CreateVault() {
                 setDeadline(value);
                 setSelectedPreset(null);
                 setErrors((current) => ({ ...current, deadline: undefined }));
+                prefillDueDates(value);
               }}
               onPresetSelect={(preset) => {
-                setDeadline(computeFutureDeadline(getPresetDays(preset)));
+                const newDeadline = computeFutureDeadline(getPresetDays(preset));
+                setDeadline(newDeadline);
                 setSelectedPreset(preset);
                 setErrors((current) => ({ ...current, deadline: undefined }));
+                prefillDueDates(newDeadline);
               }}
             />
             <DestinationsSection
@@ -1152,10 +1126,12 @@ export default function CreateVault() {
               errors={errors.milestones}
               titleRefs={milestoneTitleRefs}
               criteriaRefs={milestoneCriteriaRefs}
+              vaultAmount={amount}
               onUpdate={updateMilestone}
               onMove={moveMilestone}
               onRemove={removeMilestone}
               onAdd={addMilestone}
+              onAutoSplit={autoSplitMilestones}
             />
             <EvidenceUpload value={evidenceUrl ?? ""} onChange={setEvidenceUrl} />
             {isApiEnabled() && (
