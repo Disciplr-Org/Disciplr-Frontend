@@ -8,6 +8,8 @@ import './index.css'
 import { reportWebVitals, type Metric } from './utils/reportWebVitals'
 import { createVitalsSink } from './utils/vitalsSink'
 import { logger as appLogger, configureLogger } from './utils/logger'
+import { EnvConfigError, validateEnv } from './config/env'
+import { registerServiceWorker } from './utils/serviceWorker'
 
 configureLogger({
   level: import.meta.env.PROD ? 'error' : 'debug',
@@ -105,6 +107,17 @@ export function bootstrap(options: BootstrapOptions = {}): Root {
   // Resolve and validate the root element before any side effects.
   const rootEl = resolveRootElement(doc, rootId)
 
+  // Fail fast on invalid environment configuration before mounting.
+  try {
+    validateEnv()
+  } catch (error) {
+    if (error instanceof EnvConfigError) {
+      renderErrorUI(rootEl, error.message)
+      logger.error('[Bootstrap] invalid environment configuration', error)
+    }
+    throw error
+  }
+
   // Guard against concurrent double mounting on the same element.
   if (rootEl.getAttribute('data-app-mounted') === 'true') {
     throw new Error(`Root element #${rootId} is already mounted`)
@@ -137,6 +150,15 @@ export function bootstrap(options: BootstrapOptions = {}): Root {
         <App />
       </StrictMode>,
     )
+
+    // Register the service worker in production only. Failures are caught
+    // inside registerServiceWorker and logged — they never block the app.
+    try {
+      registerServiceWorker()
+    } catch (swError) {
+      logger.error('[Bootstrap] service worker registration threw synchronously', swError)
+    }
+
     return root
   } catch (error) {
     // Roll back mount marker so a retry can succeed, and surface a safe message.

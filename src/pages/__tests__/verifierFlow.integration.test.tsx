@@ -5,7 +5,7 @@ import PendingValidations from '../PendingValidations';
 import ValidationDetail from '../ValidationDetail';
 import ValidationHistory from '../ValidationHistory';
 import VerifierDashboard from '../VerifierDashboard';
-import { useVerifierStore } from '../../Zustand/Store';
+import { __setDecisionUndoMsForTests, useVerifierStore } from '../../Zustand/Store';
 import { clearCache } from '../../services/queryCache';
 
 // The pending queue is sorted by deadline (ascending) by default, so the
@@ -107,6 +107,14 @@ const postCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
 describe('Verifier Flow Integration Tests', () => {
   beforeEach(() => {
     resetStore();
+    useVerifierStore.setState({ pendingDecisions: {} });
+    // Immediate submission here; the undo window is covered in
+    // Store.undo.test.tsx.
+    __setDecisionUndoMsForTests(0);
+  });
+
+  afterEach(() => {
+    __setDecisionUndoMsForTests(null);
   });
 
   describe('Approve flow', () => {
@@ -351,7 +359,10 @@ describe('Verifier Flow — API-backed queue', () => {
 
   beforeEach(() => {
     resetStore();
-    useVerifierStore.setState({ validationHistory: [] });
+    useVerifierStore.setState({ validationHistory: [], pendingDecisions: {} });
+    // Immediate submission here; the undo window is covered in
+    // Store.undo.test.tsx.
+    __setDecisionUndoMsForTests(0);
     vi.stubEnv('VITE_API', 'https://api.test/api');
     clearCache();
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -365,6 +376,7 @@ describe('Verifier Flow — API-backed queue', () => {
   });
 
   afterEach(() => {
+    __setDecisionUndoMsForTests(null);
     clearCache();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
@@ -415,8 +427,8 @@ describe('Verifier Flow — API-backed queue', () => {
     );
 
     expect(await screen.findByText('API Vault One')).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText('Select API Vault One'));
-    fireEvent.click(screen.getByLabelText('Select API Vault Two'));
+    fireEvent.click(screen.getByLabelText(/Select API Vault One/));
+    fireEvent.click(screen.getByLabelText(/Select API Vault Two/));
     fireEvent.click(screen.getByRole('button', { name: /Approve Selected/i }));
     fireEvent.click(screen.getByRole('button', { name: /Confirm Approve/i }));
 
@@ -431,7 +443,7 @@ describe('Verifier Flow — API-backed queue', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('vault-2:m-2');
     expect(alert).toHaveTextContent('Conflict on second task');
-    expect(screen.getByLabelText('Select API Vault Two')).toBeChecked();
+    expect(screen.getByLabelText(/Select API Vault Two/)).toBeChecked();
   });
 
   it('sends a single POST for rapid confirm clicks on one task', async () => {

@@ -15,7 +15,7 @@ import type { ValidationTask } from "../Zustand/Store";
 import type { SubmitValidationInput } from "./api";
 import { MASTER_VAULTS } from "../fixtures/vaults";
 import { MASTER_ACTIVITY } from "../fixtures/transactions";
-import { initialPending } from "../fixtures/validations";
+import { initialPending, initialHistory } from "../fixtures/validations";
 import { cached, invalidate, type CacheOptions } from "./queryCache";
 import {
   isValidVaultRouteId,
@@ -34,15 +34,24 @@ import {
   apiValidateNextMilestone,
   apiCancelVault,
   apiListPendingValidations,
+  apiListValidationHistory,
+  apiGetApprovalStatus,
+  apiApproveMilestone,
   apiSubmitValidation,
   apiListActivity,
   apiListTransactions,
   apiStats,
   buildVaultQuery,
   normalizeStatusValues,
+  type ApiMilestoneApprovalStatus,
   type ApiStats,
+  type ApproveMilestoneInput,
+  type ApproveMilestoneResult,
   type VaultFilter,
 } from "./api";
+import { getSession } from "../Zustand/sessionBoundary";
+import { toBackendNetworkId } from "../utils/networkMismatch";
+import { isDemoModeActive, setDemoMode } from "./demoMode";
 import {
   getDemoStore,
   demoCreateVault,
@@ -65,9 +74,18 @@ export function invalidateVaultCaches(id?: string): void {
 }
 
 export const PENDING_VALIDATIONS_CACHE_KEY = "validations:pending";
+export const VALIDATION_HISTORY_CACHE_PREFIX = "validations:history:";
 
 export function invalidatePendingValidationsCache(): void {
   invalidate(PENDING_VALIDATIONS_CACHE_KEY);
+}
+
+export function invalidateValidationHistoryCache(verifier?: string): void {
+  invalidate(
+    verifier
+      ? `${VALIDATION_HISTORY_CACHE_PREFIX}${verifier}`
+      : VALIDATION_HISTORY_CACHE_PREFIX,
+  );
 }
 
 export function listPendingValidations(options?: CacheOptions): Promise<ValidationTask[]> {
@@ -75,10 +93,71 @@ export function listPendingValidations(options?: CacheOptions): Promise<Validati
   return cached(PENDING_VALIDATIONS_CACHE_KEY, apiListPendingValidations, options);
 }
 
+/**
+ * Decision history for a verifier. API mode derives it from vaults + activity;
+ * offline mode keeps the fixture history.
+ */
+export function listValidationHistory(
+  verifier: string,
+  options?: CacheOptions,
+): Promise<ValidationTask[]> {
+  if (!isApiEnabled()) return Promise.resolve([...initialHistory]);
+  if (!verifier) return Promise.resolve([]);
+  return cached(
+    `${VALIDATION_HISTORY_CACHE_PREFIX}${verifier}`,
+    () => apiListValidationHistory(verifier),
+    options,
+  );
+}
+
 export async function submitValidation(input: SubmitValidationInput): Promise<void> {
   if (!isApiEnabled()) return;
   await apiSubmitValidation(input);
   invalidatePendingValidationsCache();
+}
+
+export const APPROVAL_STATUS_CACHE_PREFIX = "approval-status:";
+
+export function invalidateApprovalStatusCache(
+  vaultId?: string,
+  milestoneId?: string,
+): void {
+  if (vaultId && milestoneId) {
+    invalidate(`${APPROVAL_STATUS_CACHE_PREFIX}${vaultId}:${milestoneId}`);
+    return;
+  }
+  invalidate(APPROVAL_STATUS_CACHE_PREFIX);
+}
+
+/** Cached approval status for a milestone (short TTL). */
+export function getMilestoneApprovalStatus(
+  vaultId: string,
+  milestoneId: string,
+  options?: CacheOptions,
+): Promise<ApiMilestoneApprovalStatus> {
+  if (!isApiEnabled()) {
+    return Promise.resolve({
+      approvedCount: 0,
+      approvalThreshold: 1,
+      isApproved: false,
+      approvals: [],
+    });
+  }
+  return cached(
+    `${APPROVAL_STATUS_CACHE_PREFIX}${vaultId}:${milestoneId}`,
+    () => apiGetApprovalStatus(vaultId, milestoneId),
+    { staleMs: 5_000, maxAgeMs: 30_000, ...options },
+  );
+}
+
+export async function submitMilestoneApproval(
+  input: ApproveMilestoneInput,
+): Promise<ApproveMilestoneResult> {
+  if (!isApiEnabled()) return { alreadyApproved: false };
+  const result = await apiApproveMilestone(input);
+  invalidateApprovalStatusCache(input.vaultId, input.milestoneId);
+  invalidatePendingValidationsCache();
+  return result;
 }
 
 export { MASTER_VAULTS } from "../fixtures/vaults";
@@ -93,11 +172,13 @@ export type { Vault, VaultTransaction };
 // data that is specific to the VaultTransactions explorer view.
 export interface VaultActivityRecord {
   id: string;
-  type: "create" | "validate" | "release" | "redirect" | "cancel";
+  type: "create" | "validate" | "release" | "redirect" | "cancel" | "unknown";
   vaultId?: string;
   vault: string;
   amount: number;
-  fee: number;
+  amountExact?: string;
+  fee: number | null;
+  feeExact?: string;
   block: number;
   hash: string;
   status: "confirmed" | "pending" | "failed";
@@ -108,17 +189,9 @@ export interface VaultActivityRecord {
 }
 
 // ── Demo mode routing state ──────────────────────────────────────────────────
-// Driven explicitly by WalletProvider via setDemoMode(boolean), not global
-// React state polling.
-let demoModeActive = false;
-
-export function setDemoMode(active: boolean): void {
-  demoModeActive = active;
-}
-
-export function isDemoModeActive(): boolean {
-  return demoModeActive;
-}
+// Re-exported from ./demoMode so api.ts and vaultService.ts share the same
+// state without a circular dependency.
+export { setDemoMode, isDemoModeActive };
 
 // ── Service API ───────────────────────────────────────────────────────────────
 // SEAM: Replace only the internals of these functions with Soroban/Horizon calls
@@ -164,7 +237,7 @@ export async function listVaults(
   );
 
   // The demo overlay is local and never cached, so demo writes show up at once.
-  if (demoModeActive) {
+  if (isDemoModeActive()) {
     return filterVaults(mergeDemoVaults(baseVaults), filter);
   }
   return baseVaults;
@@ -266,7 +339,7 @@ export async function getVault(
   }
 
   // If in demo mode and an overlay version exists for this id, return it
-  if (demoModeActive) {
+  if (isDemoModeActive()) {
     const overlayVault = getDemoStore().vaults[id];
     if (overlayVault) return overlayVault;
   }
@@ -295,10 +368,15 @@ export async function getTransactions(id: string): Promise<VaultTransaction[]> {
  */
 export function getCachedActivity(): VaultActivityRecord[] {
   const base = [...MASTER_ACTIVITY];
-  if (demoModeActive) {
+  if (isDemoModeActive()) {
     return mergeDemoActivity(base);
   }
   return base;
+}
+
+export function activityCacheKey(): string {
+  const networkId = toBackendNetworkId(getSession().network);
+  return networkId ? `activity:${networkId}` : "activity";
 }
 
 /**
@@ -312,12 +390,12 @@ export async function listAllActivity(
   options?: CacheOptions,
 ): Promise<VaultActivityRecord[]> {
   const base = await cached(
-    "activity",
+    activityCacheKey(),
     async () => (isApiEnabled() ? apiListActivity() : [...MASTER_ACTIVITY]),
     options,
   );
 
-  if (demoModeActive) {
+  if (isDemoModeActive()) {
     return mergeDemoActivity(base);
   }
   return base;
@@ -359,6 +437,7 @@ export async function createVaultApi(vaultData: {
   failureAddress: string;
   evidenceUrl?: string;
   milestones: Omit<Milestone, "id" | "status">[];
+  idempotencyKey?: string;
 }): Promise<Vault> {
   // Creator acts as their own verifier unless the API is given another one.
   const created = await apiCreateVault({
@@ -370,6 +449,7 @@ export async function createVaultApi(vaultData: {
     successAddress: vaultData.successAddress,
     failureAddress: vaultData.failureAddress,
     milestones: vaultData.milestones,
+    idempotencyKey: vaultData.idempotencyKey,
   });
   invalidateVaultCaches(created.id);
   return created;
@@ -453,6 +533,7 @@ export async function createVault(vaultData: {
   failureAddress: string;
   evidenceUrl?: string;
   milestones: Omit<Milestone, "id" | "status">[];
+  idempotencyKey?: string;
 }): Promise<Vault> {
   if (!vaultData.name || vaultData.name.trim().length === 0) {
     throw new Error("Vault name is required.");
@@ -461,7 +542,7 @@ export async function createVault(vaultData: {
     throw new Error("Vault amount must be a positive finite number.");
   }
 
-  if (demoModeActive) {
+  if (isDemoModeActive()) {
     return createVaultDemo(vaultData);
   }
 
@@ -495,7 +576,7 @@ const submitVaultActionRunner = createSingleFlightRunner(
     }
 
     // In demo mode or for demo IDs: route action to demo overlay
-    if (demoModeActive || isDemoId(vaultId)) {
+    if (isDemoModeActive() || isDemoId(vaultId)) {
       let baseVault: Vault | undefined = getDemoStore().vaults[vaultId];
       if (!baseVault) {
         if (isApiEnabled()) {

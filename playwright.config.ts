@@ -33,6 +33,30 @@ export default defineConfig({
         ...devices['Desktop Chrome'],
       },
     },
+    {
+      name: 'firefox',
+      // Cross-browser journeys; the a11y sweep stays Chromium-only.
+      testMatch: [
+        '**/journeys.spec.ts',
+        '**/theme.spec.ts',
+        '**/notifications.spec.ts',
+      ],
+      use: {
+        ...devices['Desktop Firefox'],
+      },
+    },
+    {
+      name: 'webkit',
+      // Cross-browser journeys; the a11y sweep stays Chromium-only.
+      testMatch: [
+        '**/journeys.spec.ts',
+        '**/theme.spec.ts',
+        '**/notifications.spec.ts',
+      ],
+      use: {
+        ...devices['Desktop Safari'],
+      },
+    },
   ],
   webServer: {
     command: 'pnpm run build && pnpm run preview -- --port 4173 --strictPort',
@@ -41,6 +65,8 @@ export default defineConfig({
     timeout: 120_000,
     env: {
       VITE_API: 'http://localhost:4010/api',
+      // Verifier decisions submit immediately in e2e (no 5s undo window).
+      VITE_DECISION_UNDO_MS: '0',
     },
   },
 });

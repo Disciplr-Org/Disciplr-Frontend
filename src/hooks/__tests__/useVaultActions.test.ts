@@ -72,9 +72,10 @@ describe("useVaultActions", () => {
 
   it("describes creator cancellation as returning funds to the creator", async () => {
     const { VAULT_ACTION_CONFIG } = await import("../useVaultActions");
-    const cancel = VAULT_ACTION_CONFIG.cancel_vault;
+    const { en } = await import("../../i18n");
+    const message = en[VAULT_ACTION_CONFIG.cancel_vault.message];
 
-    expect(cancel.message).toMatch(/returned to you as the vault creator/i);
-    expect(cancel.message).not.toMatch(/failure destination/i);
+    expect(message).toMatch(/returned to you as the vault creator/i);
+    expect(message).not.toMatch(/failure destination/i);
   });
 });

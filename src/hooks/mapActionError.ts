@@ -1,23 +1,29 @@
+import { en, type MessageKey } from "../i18n";
 import { ApiError } from "../services/api";
 
 export const GENERIC_ACTION_ERROR =
   "The action could not be submitted. Please try again.";
 
-export function mapActionError(err: unknown): string {
+export function mapActionErrorKey(err: unknown): MessageKey {
   if (err instanceof ApiError) {
     if (err.status === 0) {
-      return "You appear to be offline. Please check your connection and try again.";
+      return "vault.detail.submitOffline";
     }
     if (err.status === 403) {
-      return "Only the vault's verifier can do this.";
+      return "vault.detail.submitForbidden";
     }
     if (err.status === 409) {
       const code = `${err.serverError ?? ""} ${err.message}`.toLowerCase();
       if (code.includes("already_cancelled") || code.includes("already cancelled")) {
-        return "This vault has already been cancelled.";
+        return "vault.detail.submitAlreadyCancelled";
       }
-      return "This vault is already settled or inactive.";
+      return "vault.detail.submitSettled";
     }
   }
-  return GENERIC_ACTION_ERROR;
+  return "vault.detail.submitFailed";
+}
+
+/** English compatibility wrapper for existing non-React consumers. */
+export function mapActionError(err: unknown): string {
+  return en[mapActionErrorKey(err)];
 }

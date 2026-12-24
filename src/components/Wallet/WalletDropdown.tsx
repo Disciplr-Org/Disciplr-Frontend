@@ -5,7 +5,9 @@ import { getExplorerAccountUrl } from '../../utils/explorer';
 import { truncateMiddle } from '../../utils/truncate';
 import './wallet.css';
 import { logger } from '../../utils/logger';
+import { useCopyToClipboard } from '../../hooks/useCopyToClipboard';
 import FocusTrap from 'focus-trap-react';
+import { useT } from '../../i18n';
 
 interface WalletDropdownProps {
     onClose: () => void;
@@ -36,7 +38,6 @@ interface WalletDropdownProps {
  *    neutral placeholder instead of rendering hostile values.
  */
 
-const COPY_CONFIRM_MS = 2000;
 const MAX_BALANCE_ERROR_LENGTH = 200;
 
 const DECIMAL_BALANCE_PATTERN = /^\d+(\.\d+)?$/;
@@ -70,18 +71,13 @@ function sanitizeErrorMessage(error: unknown): string | null {
 }
 
 export function WalletDropdown({ onClose, onSwitch }: WalletDropdownProps) {
+    const t = useT();
     const { address, balance, balanceStatus, balanceError, network, disconnect } = useWallet();
-    const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
+    const { status: copyState, copy: copyToClipboard, reset: resetCopyState } = useCopyToClipboard();
     const [actionError, setActionError] = useState<string | null>(null);
-    const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const disconnectInFlightRef = useRef(false);
     const dropdownRef = useRef<HTMLDivElement>(null);
     const triggerRef = useRef<HTMLElement | null>(null);
-    const mountedRef = useRef(true);
-    // Latest address, so a clipboard write that resolves after an account
-    // switch cannot flag the new address as copied.
-    const addressRef = useRef(address);
-    addressRef.current = address;
 
     // Capture the element that opened the menu once and restore focus to it
     // only on unmount. Deliberately separate from the keydown effect so a
@@ -110,68 +106,16 @@ export function WalletDropdown({ onClose, onSwitch }: WalletDropdownProps) {
         };
     }, [onClose, address]);
 
-    // Cancel a pending clipboard reset on unmount so no state update is
-    // scheduled after teardown.
-    useEffect(
-        () => () => {
-            if (copyResetTimerRef.current !== null) {
-                clearTimeout(copyResetTimerRef.current);
-                copyResetTimerRef.current = null;
-            }
-        },
-        [],
-    );
-
-    useEffect(() => {
-        mountedRef.current = true;
-        return () => {
-            mountedRef.current = false;
-            if (copyResetTimerRef.current !== null) {
-                clearTimeout(copyResetTimerRef.current);
-                copyResetTimerRef.current = null;
-            }
-        };
-    }, []);
-
     // Reset the "copied" indicator whenever the address or network changes so
     // stale success state cannot be attributed to a different account/network.
     useEffect(() => {
-        setCopyState('idle');
-        if (copyResetTimerRef.current !== null) {
-            clearTimeout(copyResetTimerRef.current);
-            copyResetTimerRef.current = null;
-        }
-    }, [address, network]);
+        resetCopyState();
+    }, [address, network, resetCopyState]);
 
     if (!address) return null;
 
-    const copyAddress = async () => {
-        // Single-flight confirmation: a repeat copy owns the reset window, so
-        // an older timer can never clear a newer "copied" state early.
-        if (copyResetTimerRef.current !== null) {
-            clearTimeout(copyResetTimerRef.current);
-            copyResetTimerRef.current = null;
-        }
-
-        if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {
-            logger.error('Clipboard API unavailable; cannot copy wallet address');
-            setCopyState('error');
-            return;
-        }
-
-        try {
-            const copiedAddress = address;
-            await navigator.clipboard.writeText(copiedAddress);
-            if (!mountedRef.current || addressRef.current !== copiedAddress) return;
-            setCopyState('copied');
-            copyResetTimerRef.current = setTimeout(() => {
-                copyResetTimerRef.current = null;
-                setCopyState('idle');
-            }, COPY_CONFIRM_MS);
-        } catch (err) {
-            logger.error('Failed to copy', err);
-            setCopyState('error');
-        }
+    const copyAddress = () => {
+        void copyToClipboard(address);
     };
 
     const openExplorer = () => {
@@ -185,7 +129,7 @@ export function WalletDropdown({ onClose, onSwitch }: WalletDropdownProps) {
         if (!url) {
             // The address failed validation upstream; never open an empty URL.
             logger.error('Explorer link blocked: wallet address is not a valid Stellar address');
-            setActionError('Stellar Explorer is unavailable for this wallet address.');
+            setActionError(t('wallet.dropdown.explorerUnavailable'));
             return;
         }
         setActionError(null);
@@ -204,7 +148,7 @@ export function WalletDropdown({ onClose, onSwitch }: WalletDropdownProps) {
             // The wallet is still connected: re-arm so the user can retry and
             // keep the menu open so the failure is visible.
             disconnectInFlightRef.current = false;
-            setActionError('Could not disconnect the wallet. Please try again.');
+            setActionError(t('wallet.dropdown.disconnectError'));
             logger.error('Wallet disconnect failed', err);
             return;
         }
@@ -218,7 +162,7 @@ export function WalletDropdown({ onClose, onSwitch }: WalletDropdownProps) {
             return (
                 <div className="wallet-dropdown-balance-state" role="status">
                     <span className="loader" aria-hidden="true" />
-                    Loading USDC balance
+                    {t('wallet.dropdown.loadingBalance')}
                 </div>
             );
         }
@@ -227,7 +171,7 @@ export function WalletDropdown({ onClose, onSwitch }: WalletDropdownProps) {
             const message = sanitizeErrorMessage(balanceError);
             return (
                 <div className="wallet-dropdown-balance-state error" role="status">
-                    Balance unavailable
+                    {t('wallet.dropdown.balanceUnavailable')}
                     {message && <small>{message}</small>}
                 </div>
             );
@@ -239,7 +183,7 @@ export function WalletDropdown({ onClose, onSwitch }: WalletDropdownProps) {
                     <div className="wallet-dropdown-balance">
                         0.00 <span>USDC</span>
                     </div>
-                    <small className="wallet-dropdown-balance-note">No USDC trustline on this network</small>
+                    <small className="wallet-dropdown-balance-note">{t('wallet.dropdown.noTrustline')}</small>
                 </div>
             );
         }
@@ -265,17 +209,23 @@ export function WalletDropdown({ onClose, onSwitch }: WalletDropdownProps) {
                 returnFocusOnDeactivate: false,
             }}
         >
-            <div className="wallet-dropdown-menu" role="menu" aria-label="Wallet options" ref={dropdownRef}>
+            <div className="wallet-dropdown-menu" role="menu" aria-label={t('wallet.dropdown.ariaLabel')} ref={dropdownRef}>
                 <div className="wallet-dropdown-header">
                     <div className="wallet-dropdown-address-container">
                         <span className="wallet-dropdown-address">{truncateMiddle(address, 6, 4)}</span>
-                        <button className="wallet-copy-btn" onClick={copyAddress} title="Copy Address" role="menuitem" aria-label={copyState === 'copied' ? 'Address copied' : 'Copy address'}>
+                        <button
+                            className="wallet-copy-btn"
+                            onClick={copyAddress}
+                            title={t('wallet.dropdown.copyAddress')}
+                            role="menuitem"
+                            aria-label={copyState === 'copied' ? t('wallet.dropdown.addressCopied') : t('wallet.dropdown.copyAddress')}
+                        >
                             {copyState === 'copied' ? <Check size={14} color="var(--success)" /> : <Copy size={14} />}
                         </button>
                     </div>
                     {copyState === 'error' && (
                         <div className="wallet-dropdown-error" role="alert">
-                            Could not copy the wallet address. Please try again.
+                            {t('wallet.dropdown.copyError')}
                         </div>
                     )}
                     {renderBalance()}
@@ -284,15 +234,15 @@ export function WalletDropdown({ onClose, onSwitch }: WalletDropdownProps) {
                 <div className="wallet-dropdown-actions">
                     <button className="wallet-dropdown-item" onClick={openExplorer} role="menuitem">
                         <ExternalLink size={16} />
-                        View on Stellar Explorer
+                        {t('wallet.dropdown.viewOnExplorer')}
                     </button>
                     <button className="wallet-dropdown-item" onClick={onSwitch} role="menuitem">
                         <Plus size={16} />
-                        Switch Wallet
+                        {t('wallet.dropdown.switchWallet')}
                     </button>
-                    <button className="wallet-dropdown-item danger" onClick={handleDisconnect} role="menuitem">
+                    <button className="wallet-dropdown-item danger" onClick={handleDisconnect} role="menuitem" aria-label={t('wallet.dropdown.disconnect')}>
                         <LogOut size={16} />
-                        Disconnect
+                        {t('wallet.dropdown.disconnect')}
                     </button>
                     {actionError && (
                         <div className="wallet-dropdown-error" role="alert">
