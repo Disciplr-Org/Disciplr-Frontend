@@ -1,5 +1,9 @@
 # Contributing
 
+## Package Manager
+
+Only **pnpm** is supported for the app (`"packageManager": "pnpm@10.20.0"` in `package.json`; CI installs with `pnpm install --frozen-lockfile`). Do not use `npm install` at the root — the root `package-lock.json` is ignored and `pnpm-lock.yaml` is the single source of truth. Use `corepack enable` (or `npx only-allow pnpm` as a local guard) to avoid accidentally installing with another package manager. `design-system/` is managed separately with its own `package-lock.json`.
+
 ## Test Setup
 
 The project uses **two separate test runners** that must not be mixed.

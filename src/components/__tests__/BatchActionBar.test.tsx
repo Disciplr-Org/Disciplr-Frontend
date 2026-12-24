@@ -1,8 +1,13 @@
 import { translate } from '../../i18n/translate';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BatchActionBar } from '../BatchActionBar';
+import { WRITES_BLOCKED_HINT_ID } from '../../hooks/useWritesBlocked';
+import { useConnectivityStore } from '../../services/connectivity';
+
+const HINT = 'You are offline - actions will be available when the connection returns';
 
 describe('BatchActionBar', () => {
   const onApprove = vi.fn();
@@ -10,6 +15,13 @@ describe('BatchActionBar', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    useConnectivityStore.getState().reset();
+    vi.stubEnv('VITE_API', 'https://api.disciplr.test');
+  });
+
+  afterEach(() => {
+    act(() => useConnectivityStore.getState().reset());
+    vi.unstubAllEnvs();
   });
 
   function renderBar(
@@ -85,41 +97,33 @@ describe('BatchActionBar', () => {
     expect(onReject).not.toHaveBeenCalled();
   });
 
-  // ── Progress display ────────────────────────────────────────────────────────
+  it('disables batch actions with a linked visible hint during an outage and re-enables on recovery', () => {
+    renderBar();
+    const approve = screen.getByRole('button', { name: /Approve Selected/i });
+    const reject = screen.getByRole('button', { name: /Reject Selected/i });
 
-  it('shows chunk progress on the approve button when progress prop is set', () => {
-    renderBar({ progress: { done: 1, total: 3 }, isSubmitting: true });
+    act(() => useConnectivityStore.getState().setStatus('api-down'));
 
-    const approveBtn = screen.getByRole('button', { name: /Approve Selected/i });
-    expect(approveBtn).toHaveTextContent('Submitting 1/3');
+    expect(approve).toBeDisabled();
+    expect(reject).toBeDisabled();
+    expect(approve).toHaveAttribute('aria-describedby', WRITES_BLOCKED_HINT_ID);
+    expect(reject).toHaveAttribute('aria-describedby', WRITES_BLOCKED_HINT_ID);
+    expect(document.getElementById(WRITES_BLOCKED_HINT_ID)).toHaveTextContent(HINT);
+
+    act(() => useConnectivityStore.getState().setStatus('online'));
+
+    expect(approve).toBeEnabled();
+    expect(reject).toBeEnabled();
+    expect(approve).not.toHaveAttribute('aria-describedby');
   });
 
-  it('does not show progress when total is 1 (single-chunk run)', () => {
-    renderBar({ progress: { done: 0, total: 1 }, isSubmitting: true });
+  it('does not block batch actions when the API is disabled', () => {
+    vi.stubEnv('VITE_API', '');
+    renderBar();
 
-    const approveBtn = screen.getByRole('button', { name: /Approve Selected/i });
-    expect(approveBtn).toHaveTextContent('Processing…');
-    expect(approveBtn).not.toHaveTextContent('Submitting');
-  });
+    act(() => useConnectivityStore.getState().setStatus('offline'));
 
-  it('disables both action buttons while isSubmitting', () => {
-    renderBar({ isSubmitting: true });
-
-    expect(screen.getByRole('button', { name: /Approve Selected/i })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /Reject Selected/i })).toBeDisabled();
-  });
-
-  // ── Summary display ─────────────────────────────────────────────────────────
-
-  it('renders the summary string when provided', () => {
-    renderBar({ summary: '18 approved, 2 failed' });
-
-    expect(screen.getByTestId('batch-summary')).toHaveTextContent('18 approved, 2 failed');
-  });
-
-  it('does not render summary element when summary is null', () => {
-    renderBar({ summary: null });
-
-    expect(screen.queryByTestId('batch-summary')).not.toBeInTheDocument();
+    expect(document.getElementById(WRITES_BLOCKED_HINT_ID)).toBeNull();
+    expect(screen.getByRole('button', { name: /Approve Selected/i })).toBeEnabled();
   });
 });

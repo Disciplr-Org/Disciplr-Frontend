@@ -80,36 +80,16 @@ export default function CreateVault() {
     prefillDueDates,
     submit: handleSubmit,
   } = useCreateVaultForm(submissionUncertain);
-  const {
-    submit: handleConfirm,
-    isSubmitting,
-    error: submitError,
-    validationMessages,
-    reconciliationState,
-    matchingVaults,
-    integrityError,
-    canCheckAgain,
-    checkAgain: handleCheckAgain,
-    backToEdit: handleBackToEdit,
-  } = useCreateVaultSubmit({
-    address,
-    network,
-    balance,
-    balanceStatus,
-    name,
-    amount,
-    deadline,
-    successAddress,
-    failureAddress,
-    verifierAddress,
-    milestones,
-    evidenceUrl,
-    submissionUncertain,
-    setSubmissionUncertain,
-    setErrors,
-    setShowReview,
-    navigate,
-  });
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
+  const [amountPrecisionError, setAmountPrecisionError] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [validationMessages, setValidationMessages] = useState<string[]>([]);
+  const [reconciliationState, setReconciliationState] = useState<
+    "checking" | "not-found" | "failed" | "ambiguous" | "disconnected" | null
+  >(null);
+  const [matchingVaults, setMatchingVaults] = useState<Vault[]>([]);
+  const [integrityError, setIntegrityError] = useState<CreateIntegrityError | null>(null);
   const [templates, setTemplates] = useState<VaultTemplate[]>([]);
   const [templateError, setTemplateError] = useState<string | null>(null);
   const [showTemplatesModal, setShowTemplatesModal] = useState(false);
@@ -212,6 +192,240 @@ export default function CreateVault() {
     ),
   ];
   const allErrorEntries = [...errorEntries, ...milestoneErrorEntries];
+
+  const reconcileCreate = async (pendingCreate: {
+    creator: string;
+    name: string;
+    amount: number;
+    since: number;
+  }) => {
+    reconciliationControllerRef.current?.abort();
+    const controller = new AbortController();
+    reconciliationControllerRef.current = controller;
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    setReconciliationState("checking");
+    setMatchingVaults([]);
+    setSubmitError("Checking whether your vault was created...");
+
+    try {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (addressRef.current !== pendingCreate.creator) {
+          setReconciliationState("disconnected");
+          setSubmitError("Your wallet disconnected. Reconnect it, then check again.");
+          return;
+        }
+
+        const matches = await findRecentVaultByCreator({
+          ...pendingCreate,
+          signal: controller.signal,
+        });
+
+        if (controller.signal.aborted || addressRef.current !== pendingCreate.creator) {
+          setReconciliationState("disconnected");
+          setSubmitError("Your wallet disconnected. Reconnect it, then check again.");
+          return;
+        }
+        if (matches.length === 1) {
+          useToastStore.getState().push({
+            message: "Your vault was created.",
+            variant: "success",
+          });
+          setSubmissionUncertain(false);
+          // The vault exists, so this wallet's draft is done with.
+          clearDraft(pendingCreate.creator);
+          navigate(`/vaults/${matches[0].id}`);
+          return;
+        }
+        if (matches.length > 1) {
+          setMatchingVaults(matches);
+          setReconciliationState("ambiguous");
+          setSubmitError(
+            "More than one matching vault was found. Choose the vault you created before taking any further action.",
+          );
+          return;
+        }
+
+        if (attempt === 0) {
+          await new Promise<void>((resolve, reject) => {
+            if (controller.signal.aborted) {
+              reject(new DOMException("Reconciliation aborted.", "AbortError"));
+              return;
+            }
+            const timer = window.setTimeout(() => {
+              controller.signal.removeEventListener("abort", onAbort);
+              resolve();
+            }, 250);
+            const onAbort = () => {
+              window.clearTimeout(timer);
+              reject(new DOMException("Reconciliation aborted.", "AbortError"));
+            };
+            controller.signal.addEventListener("abort", onAbort, { once: true });
+          });
+        }
+      }
+
+      setSubmissionUncertain(false);
+      setReconciliationState("not-found");
+      setSubmitError("No matching vault was found. You can safely try again.");
+    } catch {
+      const disconnected =
+        controller.signal.aborted || addressRef.current !== pendingCreate.creator;
+      logger.error("Vault creation reconciliation failed");
+      setReconciliationState(disconnected ? "disconnected" : "failed");
+      setSubmitError(
+        disconnected
+          ? "Your wallet disconnected. Reconnect it, then check again."
+          : "We couldn't check whether your vault was created. Check again before retrying.",
+      );
+    } finally {
+      if (reconciliationControllerRef.current === controller) {
+        reconciliationControllerRef.current = null;
+      }
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleConfirm = async () => {
+    if (isSubmittingRef.current || submissionUncertain) return;
+
+    if (!address || !isValidStellarAddress(address)) {
+      setSubmitError("Wallet account unavailable. Please reconnect your wallet.");
+      return;
+    }
+
+    if (!network || isNetworkMismatch(network)) {
+      setSubmitError(`Wallet network unavailable or incorrect. Please switch to ${APP_EXPECTED_NETWORK}.`);
+      return;
+    }
+
+    const nextErrors = validateCreateVault({
+      name,
+      amount,
+      deadline,
+      successAddress,
+      failureAddress,
+      verifierAddress,
+      milestones,
+    }, new Date(), address);
+    if (amountPrecisionError) {
+      nextErrors.amount = { code: "amount.invalid" };
+    }
+    if (hasCreateVaultErrors(nextErrors)) {
+      setErrors(nextErrors);
+      setShowReview(false);
+      return;
+    }
+
+    if (balanceStatus === 'success' && exceedsBalance(amount, balance)) {
+      setSubmitError("Amount exceeds your available USDC balance.");
+      return;
+    }
+
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    setSubmitError(null);
+    setValidationMessages([]);
+    setReconciliationState(null);
+    setMatchingVaults([]);
+
+    const normalizedEvidence = evidenceUrl
+      ? normalizeEvidenceUrl(evidenceUrl) ?? undefined
+      : undefined;
+    const apiEnabled = isApiEnabled();
+    const pendingCreate = {
+      creator: address,
+      name: name.trim(),
+      amount: Number(amount),
+      since: Date.now(),
+    };
+
+    try {
+      const newVault = await createVault({
+        name: name.trim(),
+        amount: Number(amount),
+        currency: "USDC",
+        deadline: toUtcIso(deadline),
+        creatorAddress: address,
+        verifierAddress: verifierAddress.trim(),
+        successAddress,
+        failureAddress,
+        milestones: milestones.map(({ title, criteria }, index) => ({
+          title,
+          description: criteria,
+          criteria,
+          ...(index === 0 && !apiEnabled && normalizedEvidence
+            ? { evidenceUrl: normalizedEvidence }
+            : {}),
+        })),
+      });
+      
+      if (!newVault || !newVault.id) {
+        throw new Error("Malformed response from server.");
+      }
+
+      // The vault exists, so this wallet's draft is done with. An unknown
+      // outcome (below) keeps it: the user may need to retry after checking.
+      clearDraft(address);
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+      navigate(`/vaults/${newVault.id}`);
+    } catch (err) {
+      if (err instanceof CreateIntegrityError) {
+        // Post-creation integrity check failed: do not navigate silently.
+        // Don't log full addresses in the integrity error.
+        logger.error("Vault creation integrity mismatch detected");
+        setIntegrityError(err);
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
+        return;
+      }
+
+      if (
+        err instanceof ApiError &&
+        classifyCreateError(err) === "rejected"
+      ) {
+        const apiError = err;
+        logger.warn("Vault creation was rejected by the API");
+        setValidationMessages(
+          [apiError.serverError, ...apiError.details].filter(
+            (message): message is string => Boolean(message),
+          ),
+        );
+        setSubmitError(
+          apiError.details.length > 0 ? null : apiError.serverError ?? "Vault creation was rejected.",
+        );
+        setSubmissionUncertain(false);
+        setReconciliationState(null);
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
+        return;
+      }
+
+      logger.error("Vault creation outcome unknown");
+      uncertainCreateRef.current = pendingCreate;
+      setSubmissionUncertain(true);
+      setReconciliationState("checking");
+      await reconcileCreate(pendingCreate);
+    }
+  };
+
+  const handleBackToEdit = () => {
+    setShowReview(false);
+    setSubmitError(null);
+    setValidationMessages([]);
+  };
+
+  const handleCheckAgain = () => {
+    if (
+      !address ||
+      address !== uncertainCreateRef.current?.creator ||
+      !uncertainCreateRef.current ||
+      isSubmittingRef.current
+    ) return;
+    void reconcileCreate(uncertainCreateRef.current);
+  };
 
   return (
     <div>
@@ -816,7 +1030,18 @@ export default function CreateVault() {
           </Modal>
 
           <form
-            onSubmit={handleSubmit}
+            onSubmit={(event) => {
+              if (amountPrecisionError) {
+                event.preventDefault();
+                setErrors((current) => ({
+                  ...current,
+                  amount: { code: "amount.invalid" },
+                }));
+                amountRef.current?.focus();
+                return;
+              }
+              handleSubmit(event);
+            }}
             noValidate
             style={{
               display: "flex",
@@ -850,9 +1075,13 @@ export default function CreateVault() {
               deadlineError={errors.deadline}
               deadlineRef={deadlineRef}
               selectedPreset={selectedPreset}
-              onAmountChange={(value) => {
+              onAmountChange={(value, precisionError) => {
                 setAmount(value);
-                setErrors((current) => ({ ...current, amount: undefined }));
+                setAmountPrecisionError(precisionError);
+                setErrors((current) => ({
+                  ...current,
+                  amount: precisionError ? { code: "amount.invalid" } : undefined,
+                }));
               }}
               onDeadlineChange={(value) => {
                 setDeadline(value);

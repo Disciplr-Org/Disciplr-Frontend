@@ -1,6 +1,8 @@
 node_modules
 dist
 *.local
+*.tsbuildinfo
+/package-lock.json
 .env
 .env.*
 .DS_Store

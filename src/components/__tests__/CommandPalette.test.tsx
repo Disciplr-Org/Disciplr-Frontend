@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CommandPalette from "../CommandPalette";
 import type { Vault } from "../../types/vault";
 import { fuzzyMatch } from "../../utils/commandPalette";
+import { en, LocaleProvider } from "../../i18n";
+import { es } from "../../i18n/es";
 
 const vaults: Vault[] = [
   {
@@ -47,16 +49,20 @@ function LocationProbe() {
 function renderPalette(options?: {
   loadVaults?: () => Promise<Vault[]>;
   initialPath?: string;
+  locale?: "en" | "es";
 }) {
   const loadVaults = options?.loadVaults ?? vi.fn().mockResolvedValue(vaults);
+  const locale = options?.locale ?? "en";
 
   const view = render(
-    <MemoryRouter initialEntries={[options?.initialPath ?? "/"]}>
-      <CommandPalette loadVaults={loadVaults} />
-      <Routes>
-        <Route path="*" element={<LocationProbe />} />
-      </Routes>
-    </MemoryRouter>,
+    <LocaleProvider initialLocale={locale} catalogs={{ en, es }}>
+      <MemoryRouter initialEntries={[options?.initialPath ?? "/"]}>
+        <CommandPalette loadVaults={loadVaults} />
+        <Routes>
+          <Route path="*" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>
+    </LocaleProvider>,
   );
 
   return { loadVaults, ...view };
@@ -491,6 +497,57 @@ describe("CommandPalette", () => {
     expect(screen.getByTestId("current-path")).toHaveTextContent(
       "/help/articles/usdc-trustlines",
     );
+  });
+
+  it("localises shell strings, group headings, and highlights translated labels in Spanish", async () => {
+    localStorage.clear();
+    renderPalette({ locale: "es" });
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: /abrir la paleta de comandos/i }),
+    );
+
+    expect(
+      await screen.findByRole("dialog", { name: /buscar bóvedas y acciones/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("listbox", { name: /resultados de la paleta de comandos/i }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Navegación").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Acciones").length).toBeGreaterThan(0);
+
+    const input = screen.getByRole("textbox", {
+      name: /buscar bóvedas y acciones/i,
+    });
+    await user.type(input, "crear");
+
+    const option = screen.getByRole("option", { name: /crear bóveda/i });
+    expect(option.querySelector("mark")).toHaveTextContent(/crear/i);
+  });
+
+  it("surfaces the Vaults navigation command first for Spanish and English queries in es locale", async () => {
+    localStorage.clear();
+    renderPalette({ locale: "es" });
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: /abrir la paleta de comandos/i }),
+    );
+    const input = await screen.findByRole("textbox", {
+      name: /buscar bóvedas y acciones/i,
+    });
+
+    await user.type(input, "bóvedas");
+    let options = screen.getAllByRole("option");
+    expect(options[0]).toHaveTextContent(/Bóvedas/i);
+    expect(options[0]).not.toHaveTextContent(/Crear bóveda/i);
+    expect(options[0].querySelector("mark")).toHaveTextContent(/bóvedas/i);
+
+    await user.clear(input);
+    await user.type(input, "vaults");
+    options = screen.getAllByRole("option");
+    expect(options[0]).toHaveTextContent(/Bóvedas/i);
   });
 });
 

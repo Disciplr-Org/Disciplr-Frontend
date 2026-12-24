@@ -355,12 +355,21 @@ export function useNotificationSync(): void {
       }
     };
 
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        load();
-        startInterval();
-      } else {
-        stopInterval();
+    Promise.all([
+      apiListNotifications({ status: "all" }).catch(() => null),
+      loadDerived(),
+    ]).then(([serverPage, built]) => {
+      if (!active) return;
+      const derivedItems = built
+        .filter((item) => !dismissed.has(item.id))
+        .map((item) => ({ ...item, isRead: read.has(item.id) }));
+
+      if (!serverPage) {
+        previousIdsRef.current = new Set(derivedItems.map((item) => item.id));
+        setNotification(derivedItems);
+        setPagination(null, null);
+        readyOwnerRef.current = address;
+        return;
       }
     };
 

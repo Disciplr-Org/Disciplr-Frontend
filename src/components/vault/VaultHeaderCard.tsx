@@ -6,6 +6,10 @@ import { Text } from "../Text";
 import { WalletConnectButton } from "../Wallet/WalletConnectButton";
 import type { WalletNetwork } from "../../context/WalletContext";
 import { useVaultStatementExport } from "../../hooks/useVaultStatementExport";
+import {
+  useWritesBlocked,
+  WRITES_BLOCKED_HINT_ID,
+} from "../../hooks/useWritesBlocked";
 import { formatUsdc } from "../../utils/format";
 import { createVaultPrefillFromVault } from "../../utils/vaultPrefill";
 import {
@@ -43,6 +47,7 @@ export function VaultHeaderCard({
   const { locale } = useLocale();
   const { exportStatement, isExportLoading, exportError } =
     useVaultStatementExport(vault, walletNetwork);
+  const { blocked, reason } = useWritesBlocked();
 
   return (
     <VaultCard className="vault-card--spaced">
@@ -136,6 +141,17 @@ export function VaultHeaderCard({
         <div role="alert" className="vault-alert vault-alert--spaced-top">
           {t("vault.detail.exportError")}
         </div>
+      )}
+
+      {blocked && (
+        <Text
+          role="caption"
+          as="p"
+          id={WRITES_BLOCKED_HINT_ID}
+          className="vault-header__notice"
+        >
+          {reason}
+        </Text>
       )}
       {walletAddress &&
         isActive &&

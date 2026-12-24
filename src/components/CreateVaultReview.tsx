@@ -3,8 +3,10 @@ import { AddressDisplay } from "./AddressDisplay";
 import { Link } from "react-router-dom";
 import type { Vault } from "../types/vault";
 import { formatDateTime, formatUsdc } from "../utils/format";
-import { isApiEnabled } from "../services/api";
-import { useConnectivityStore } from "../services/connectivity";
+import {
+  useWritesBlocked,
+  WRITES_BLOCKED_HINT_ID,
+} from "../hooks/useWritesBlocked";
 import { useT } from "../i18n";
 
 export interface CreateVaultReviewMilestone {
@@ -62,8 +64,7 @@ export function CreateVaultReview({
   onCheckAgain,
 }: CreateVaultReviewProps) {
   const t = useT();
-  const connectivityStatus = useConnectivityStore((state) => state.status);
-  const isDegraded = isApiEnabled() && connectivityStatus !== "online";
+  const { blocked, reason } = useWritesBlocked();
 
   // Invariant validation for boundary conditions
   const isMissingData =
@@ -294,9 +295,10 @@ export function CreateVaultReview({
         </ul>
       ) : null}
 
-      {isApiEnabled() && connectivityStatus !== "online" ? (
+      {blocked ? (
         <div
           role="alert"
+          id={WRITES_BLOCKED_HINT_ID}
           style={{
             padding: "0.75rem",
             background: "color-mix(in srgb, var(--warning) 10%, var(--surface))",
@@ -307,9 +309,7 @@ export function CreateVaultReview({
           }}
         >
           <Text role="caption" as="p">
-            {connectivityStatus === "offline"
-              ? t("createVault.review.offlineNotice")
-              : t("createVault.review.unavailableNotice")}
+            {reason}
           </Text>
         </div>
       ) : null}
@@ -337,17 +337,18 @@ export function CreateVaultReview({
         <button
           type="button"
           onClick={onConfirm}
-          disabled={isSubmitting || submissionUncertain || isDegraded}
-          aria-disabled={isSubmitting || submissionUncertain || isDegraded}
+          disabled={isSubmitting || submissionUncertain || blocked}
+          aria-disabled={isSubmitting || submissionUncertain || blocked}
+          aria-describedby={blocked ? WRITES_BLOCKED_HINT_ID : undefined}
           style={{
             background: "var(--accent)",
             color: "var(--bg)",
             padding: "0.75rem 1rem",
             borderRadius: "var(--radius)",
             border: "none",
-            cursor: isSubmitting || submissionUncertain || isDegraded ? "not-allowed" : "pointer",
+            cursor: isSubmitting || submissionUncertain || blocked ? "not-allowed" : "pointer",
             fontWeight: 600,
-            opacity: isSubmitting || submissionUncertain || isDegraded ? 0.5 : 1,
+            opacity: isSubmitting || submissionUncertain || blocked ? 0.5 : 1,
             display: "flex",
             alignItems: "center",
             gap: "0.5rem",
