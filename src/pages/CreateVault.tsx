@@ -38,6 +38,7 @@ import { isValidStellarAddress } from "../utils/stellarAddress";
 import { useToastStore } from "../Zustand/toastStore";
 import type { Vault } from "../types/vault";
 import { clearDraft } from "../utils/createVaultDraft";
+import { createReferenceId } from "../utils/referenceId";
 import {
   deleteUserTemplate,
   loadAllTemplates,
@@ -92,11 +93,14 @@ export default function CreateVault() {
     addMilestone,
     removeMilestone,
     moveMilestone,
+    autoSplitMilestones,
+    prefillDueDates,
     submit: handleSubmit,
   } = useCreateVaultForm(submissionUncertain);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const submissionKeyRef = useRef<string | null>(null);
   const [validationMessages, setValidationMessages] = useState<string[]>([]);
   const [reconciliationState, setReconciliationState] = useState<
     "checking" | "not-found" | "failed" | "ambiguous" | "disconnected" | null
@@ -256,11 +260,12 @@ export default function CreateVault() {
         }
         if (matches.length === 1) {
           useToastStore.getState().push({
-            message: "Your vault was created.",
+            message: "We confirmed your vault was created.",
             variant: "success",
           });
           setSubmissionUncertain(false);
-          // The vault exists, so this wallet's draft is done with.
+          // Definitive success — clear draft and key.
+          submissionKeyRef.current = null;
           clearDraft(pendingCreate.creator);
           navigate(`/vaults/${matches[0].id}`);
           return;
@@ -355,6 +360,14 @@ export default function CreateVault() {
     setReconciliationState(null);
     setMatchingVaults([]);
 
+    // Generate an idempotency key once per logical attempt. The key is kept
+    // across retries on unknown outcomes (so the backend deduplicates) and
+    // regenerated only after a definitive outcome (success or rejected).
+    if (!submissionKeyRef.current) {
+      submissionKeyRef.current = createReferenceId();
+    }
+    const idempotencyKey = submissionKeyRef.current;
+
     const normalizedEvidence = evidenceUrl
       ? normalizeEvidenceUrl(evidenceUrl) ?? undefined
       : undefined;
@@ -376,10 +389,13 @@ export default function CreateVault() {
         verifierAddress: verifierAddress.trim(),
         successAddress,
         failureAddress,
-        milestones: milestones.map(({ title, criteria }, index) => ({
+        idempotencyKey,
+        milestones: milestones.map(({ title, criteria, amount: mAmt, dueDate }, index) => ({
           title,
           description: criteria,
           criteria,
+          ...(mAmt && mAmt.trim() ? { amount: mAmt.trim() } : {}),
+          ...(dueDate && dueDate.trim() ? { dueDate: dueDate.trim() } : {}),
           ...(index === 0 && !apiEnabled && normalizedEvidence
             ? { evidenceUrl: normalizedEvidence }
             : {}),
@@ -390,8 +406,8 @@ export default function CreateVault() {
         throw new Error("Malformed response from server.");
       }
 
-      // The vault exists, so this wallet's draft is done with. An unknown
-      // outcome (below) keeps it: the user may need to retry after checking.
+      // Definitive success — clear the idempotency key so a fresh submit gets a new one.
+      submissionKeyRef.current = null;
       clearDraft(address);
       isSubmittingRef.current = false;
       setIsSubmitting(false);
@@ -413,6 +429,8 @@ export default function CreateVault() {
       ) {
         const apiError = err;
         logger.warn("Vault creation was rejected by the API");
+        // Definitive rejection — regenerate the key for the next attempt.
+        submissionKeyRef.current = null;
         setValidationMessages(
           [apiError.serverError, ...apiError.details].filter(
             (message): message is string => Boolean(message),
@@ -1097,11 +1115,14 @@ export default function CreateVault() {
                 setDeadline(value);
                 setSelectedPreset(null);
                 setErrors((current) => ({ ...current, deadline: undefined }));
+                prefillDueDates(value);
               }}
               onPresetSelect={(preset) => {
-                setDeadline(computeFutureDeadline(getPresetDays(preset)));
+                const newDeadline = computeFutureDeadline(getPresetDays(preset));
+                setDeadline(newDeadline);
                 setSelectedPreset(preset);
                 setErrors((current) => ({ ...current, deadline: undefined }));
+                prefillDueDates(newDeadline);
               }}
             />
             <DestinationsSection
@@ -1133,10 +1154,12 @@ export default function CreateVault() {
               errors={errors.milestones}
               titleRefs={milestoneTitleRefs}
               criteriaRefs={milestoneCriteriaRefs}
+              vaultAmount={amount}
               onUpdate={updateMilestone}
               onMove={moveMilestone}
               onRemove={removeMilestone}
               onAdd={addMilestone}
+              onAutoSplit={autoSplitMilestones}
             />
             <EvidenceUpload value={evidenceUrl ?? ""} onChange={setEvidenceUrl} />
             {isApiEnabled() && (
