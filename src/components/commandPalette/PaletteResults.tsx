@@ -12,6 +12,33 @@ interface PaletteResultsProps {
   onSelect: (item: RankedPaletteItem["item"]) => void;
 }
 
+function normalizeRanges(
+  ranges: [number, number][],
+  textLength: number,
+): [number, number][] {
+  const clamped = ranges
+    .map(([start, end]): [number, number] => [
+      Math.max(0, Math.min(start, textLength)),
+      Math.max(0, Math.min(end, textLength)),
+    ])
+    .filter(
+      ([start, end]) =>
+        Number.isFinite(start) && Number.isFinite(end) && end > start,
+    )
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+
+  const merged: [number, number][] = [];
+  for (const [start, end] of clamped) {
+    const last = merged[merged.length - 1];
+    if (last && start <= last[1]) {
+      last[1] = Math.max(last[1], end);
+    } else {
+      merged.push([start, end]);
+    }
+  }
+  return merged;
+}
+
 function HighlightedText({
   text,
   ranges,
@@ -21,9 +48,12 @@ function HighlightedText({
 }) {
   if (!ranges || ranges.length === 0) return <>{text}</>;
 
+  const normalizedRanges = normalizeRanges(ranges, text.length);
+  if (normalizedRanges.length === 0) return <>{text}</>;
+
   const parts: ReactNode[] = [];
   let lastIndex = 0;
-  ranges.forEach(([start, end], index) => {
+  normalizedRanges.forEach(([start, end], index) => {
     if (start > lastIndex) parts.push(text.slice(lastIndex, start));
     parts.push(
       <mark
