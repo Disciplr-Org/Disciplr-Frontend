@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { setFormatLocale } from '../utils/format';
+import { logger } from '../utils/logger';
 import { en } from './en';
 import {
   loadCatalog,
@@ -56,6 +57,41 @@ export function isSupportedLocale(value: unknown): value is Locale {
     typeof value === 'string' &&
     (SUPPORTED_LOCALES as readonly string[]).includes(value)
   );
+}
+
+/**
+ * Picks the first supported locale from a list of browser language tags.
+ * Matches the primary subtag only (`es-MX` -> `es`) and falls back to `en`.
+ *
+ * When `languages` is omitted, reads `navigator.languages` / `navigator.language`
+ * behind a `typeof navigator` guard so SSR and test environments fall back to `en`.
+ */
+export function detectBrowserLocale(
+  languages?: readonly string[],
+): Locale {
+  let candidates: readonly string[] = [];
+  if (languages !== undefined) {
+    candidates = languages;
+  } else if (typeof navigator !== 'undefined') {
+    if (Array.isArray(navigator.languages) && navigator.languages.length > 0) {
+      candidates = navigator.languages;
+    } else if (typeof navigator.language === 'string') {
+      candidates = [navigator.language];
+    }
+  }
+
+  for (const language of candidates) {
+    if (typeof language !== 'string' || language.length === 0) continue;
+    const primary = language.split('-')[0].toLowerCase();
+    if (isSupportedLocale(primary)) return primary;
+  }
+
+  return 'en';
+}
+
+/** Reset the in-memory locale fallback (intended for tests). */
+export function resetMemoryLocaleForTesting(): void {
+  memoryLocale = null;
 }
 
 function safeGetStoredLocale(): Locale | null {
@@ -137,7 +173,14 @@ export function LocaleProvider({
     if (initialLocale && isSupportedLocale(initialLocale)) {
       initialTargetRef.current = initialLocale;
     } else {
-      initialTargetRef.current = safeGetStoredLocale() ?? 'en';
+      const storedLocale = safeGetStoredLocale();
+      if (storedLocale) {
+        initialTargetRef.current = storedLocale;
+      } else {
+        const detectedLocale = detectBrowserLocale();
+        logger.debug(`[i18n] Detected browser locale: "${detectedLocale}".`);
+        initialTargetRef.current = detectedLocale;
+      }
     }
   }
   const initialTarget = initialTargetRef.current;
