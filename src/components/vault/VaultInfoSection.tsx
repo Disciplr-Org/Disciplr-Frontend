@@ -14,9 +14,10 @@ import { InfoRow } from "./InfoRow";
 import { VaultCard } from "./VaultCard";
 import "./vaultDetail.css";
 
-function durationLabel(start: string, end: string, t: TranslateFn): string {
-  const days = Math.round(
-    (new Date(end).getTime() - new Date(start).getTime()) / 86400000,
+export function durationLabel(start: string, end: string, t: TranslateFn): string {
+  const days = Math.max(
+    0,
+    Math.round((new Date(end).getTime() - new Date(start).getTime()) / 86400000),
   );
   if (days >= 365) return t("vault.detail.durationYears", { count: Math.round(days / 365) });
   if (days >= 30) return t("vault.detail.durationMonths", { count: Math.round(days / 30) });
