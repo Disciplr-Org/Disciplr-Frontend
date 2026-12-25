@@ -2,6 +2,12 @@ import type { VaultStatus, Vault, Milestone } from '../types/vault';
 
 export type VaultLifecycleStageState = 'done' | 'current' | 'upcoming';
 
+/**
+ * Server timeline events beyond this many are collapsed behind a "Show all"
+ * button in the vault timeline card.
+ */
+export const TIMELINE_COLLAPSE_LIMIT = 10;
+
 export interface VaultLifecycleStage {
   id: string;
   label: string;

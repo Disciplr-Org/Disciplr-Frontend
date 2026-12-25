@@ -15,7 +15,7 @@ export type Transaction = {
   vault: string;
   amount: number | string;
   fee?: number | string | null;
-  status: string;
+  status?: string;
   timestamp: Date | string;
   hash: string;
   block?: number | null;
@@ -140,7 +140,7 @@ export function toTransactionCsvRow(
     tx.vault,
     formatTransactionAmount(tx.amount),
     feeCell,
-    tx.status,
+    tx.status ?? '',
     timestampCell,
     tx.hash,
     blockCell,

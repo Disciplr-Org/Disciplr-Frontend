@@ -8,6 +8,11 @@
  * so invalidations (`invalidateVaultCaches`) and focus revalidation refresh
  * mounted views automatically.
  *
+ * The vault's event timeline is fetched alongside the vault on its own cache
+ * key (`vault:timeline:<id>`). A failed, disabled or empty timeline read never
+ * affects the vault view: consumers receive `timelineSource: "derived"` and
+ * render the locally derived lifecycle stages instead.
+ *
  * Statuses:
  * - loading: fetch in flight
  * - invalid-id: the route parameter is not a usable vault id (hostile input)
@@ -19,7 +24,8 @@
  */
 
 import { useCallback } from "react";
-import { getVault } from "../services/vaultService";
+import { getVault, getVaultTimeline, vaultTimelineCacheKey } from "../services/vaultService";
+import type { ApiTimelineEvent } from "../services/api";
 import {
   isValidVaultRouteId,
   validateVaultResponse,
@@ -35,9 +41,21 @@ export type VaultDetailView =
   | { status: "error"; id: string }
   | { status: "ready"; id: string; vault: Vault };
 
+/**
+ * Where the rendered timeline comes from:
+ * - "loading": the API timeline read is still in flight
+ * - "api": authoritative server events are available
+ * - "derived": no server events (offline, demo, empty, or a failed read) —
+ *   the card falls back to locally derived lifecycle stages
+ */
+export type VaultTimelineSource = "loading" | "api" | "derived";
+
 export interface UseVaultDetailResult {
   view: VaultDetailView;
   retry: () => void;
+  /** Server timeline events, or null when the derived fallback must be used. */
+  timeline: ApiTimelineEvent[] | null;
+  timelineSource: VaultTimelineSource;
 }
 
 type FetchedVault =
@@ -62,32 +80,82 @@ export function useVaultDetail(id: string | undefined): UseVaultDetailResult {
     return { kind: "found", vault: result.vault };
   }, [id]);
 
+  // The timeline read must never block the vault view: it resolves to null in
+  // offline/demo mode and its failures surface only as the derived fallback.
+  const timelineFetcher = useCallback(async (): Promise<ApiTimelineEvent[] | null> => {
+    if (!id) return null;
+    try {
+      return await getVaultTimeline(id);
+    } catch {
+      return null;
+    }
+  }, [id]);
+
   const { data, error, status, refetch } = useCachedQuery<FetchedVault>(
     valid ? `vault:${id}` : null,
     fetcher,
     { enabled: valid },
   );
 
-  const retry = useCallback(() => {
+  const {
+    data: timelineData,
+    status: timelineStatus,
+    refetch: refetchTimeline,
+  } = useCachedQuery<ApiTimelineEvent[] | null>(
+    valid && id ? vaultTimelineCacheKey(id) : null,
+    timelineFetcher,
+    { enabled: valid },
+  );
+
+  const refetchVault = useCallback(() => {
     void refetch();
   }, [refetch]);
 
+  const retry = useCallback(() => {
+    void refetchVault();
+    void refetchTimeline();
+  }, [refetchVault, refetchTimeline]);
+
   if (!valid) {
-    return { view: { status: "invalid-id", id: id ?? "" }, retry };
+    return {
+      view: { status: "invalid-id", id: id ?? "" },
+      retry,
+      timeline: null,
+      timelineSource: "derived",
+    };
   }
 
   const vaultId = id as string;
+  const hasServerTimeline =
+    timelineStatus === "success" && Array.isArray(timelineData) && timelineData.length > 0;
+  const timeline = hasServerTimeline ? (timelineData as ApiTimelineEvent[]) : null;
+  const timelineSource: VaultTimelineSource = hasServerTimeline
+    ? "api"
+    : timelineStatus === "pending"
+      ? "loading"
+      : "derived";
+
   if (data?.kind === "found") {
-    return { view: { status: "ready", id: vaultId, vault: data.vault }, retry };
+    return {
+      view: { status: "ready", id: vaultId, vault: data.vault },
+      retry,
+      timeline,
+      timelineSource,
+    };
   }
   if (data?.kind === "not-found") {
-    return { view: { status: "not-found", id: vaultId }, retry };
+    return { view: { status: "not-found", id: vaultId }, retry, timeline, timelineSource };
   }
   if (data?.kind === "malformed") {
-    return { view: { status: "malformed", id: vaultId, issues: data.issues }, retry };
+    return {
+      view: { status: "malformed", id: vaultId, issues: data.issues },
+      retry,
+      timeline,
+      timelineSource,
+    };
   }
   if (error && status === "error") {
-    return { view: { status: "error", id: vaultId }, retry };
+    return { view: { status: "error", id: vaultId }, retry, timeline, timelineSource };
   }
-  return { view: { status: "loading" }, retry };
+  return { view: { status: "loading" }, retry, timeline, timelineSource };
 }

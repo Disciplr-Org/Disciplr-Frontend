@@ -112,11 +112,18 @@ export interface ApiNotification {
   activityId?: string;
 }
 
+/** Mirrors the backend `TimelineItem` contract: `{ timestamp, data }`. */
+export interface ApiTimelineItem {
+  timestamp: string;
+  data: Record<string, unknown>;
+}
+
 export class FakeApi {
   private vaults: Map<string, ApiVault> = new Map();
   private transactions: ApiActivity[] = [];
   private notifications: ApiNotification[] = [];
   private approvals: Map<string, string[]> = new Map();
+  private timelines: Map<string, ApiTimelineItem[]> = new Map();
   private nextVaultIndex = 1;
   private failureQueue: QueuedFailure[] = [];
   private responseDelayMs = 0;
@@ -158,6 +165,7 @@ export class FakeApi {
       },
     ];
     this.approvals.clear();
+    this.timelines.clear();
     this.idempotencyCache.clear();
     this.nextVaultIndex = 1;
     this.failureQueue = [];
@@ -202,6 +210,41 @@ export class FakeApi {
   public getVault(id: string): ApiVault | undefined {
     const v = this.vaults.get(id);
     return v ? JSON.parse(JSON.stringify(v)) : undefined;
+  }
+
+  /**
+   * Seed the authoritative timeline for a vault (mirrors GET /vaults/:id/timeline).
+   * When unset, the route derives items from the vault's activity rows plus a
+   * `vault.created` audit entry.
+   */
+  public seedTimeline(vaultId: string, items: ApiTimelineItem[]) {
+    this.timelines.set(vaultId, JSON.parse(JSON.stringify(items)));
+  }
+
+  private buildTimeline(vaultId: string): ApiTimelineItem[] {
+    const seeded = this.timelines.get(vaultId);
+    if (seeded) return seeded;
+    const vault = this.vaults.get(vaultId);
+    const rows: ApiTimelineItem[] = [
+      {
+        timestamp: vault ? vault.createdAt : new Date().toISOString(),
+        data: { action: 'vault.created', actor_user_id: 'user-demo', creator: DEMO_ADDRESS },
+      },
+    ];
+    for (const tx of this.transactions) {
+      if (tx.vaultId !== vaultId) continue;
+      rows.push({
+        timestamp: tx.createdAt,
+        data: {
+          type: tx.type,
+          tx_hash: tx.hash,
+          amount: tx.amount,
+          from_account: DEMO_ADDRESS,
+          to_account: SUCCESS_DESTINATION,
+        },
+      });
+    }
+    return rows;
   }
 
   /** Number of POST /verifications/bulk requests served since reset. */
@@ -562,7 +605,26 @@ export class FakeApi {
       });
     }
 
-    // 5. GET /vaults/:id
+    // 5. GET /vaults/:id/timeline (authoritative audit + transaction events)
+    const timelineMatch = path.match(/^\/vaults\/([^/]+)\/timeline$/);
+    if (method === 'GET' && timelineMatch) {
+      const vaultId = decodeURIComponent(timelineMatch[1]);
+      if (!this.vaults.has(vaultId)) {
+        return route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Vault not found' }),
+        });
+      }
+      const timeline = this.buildTimeline(vaultId);
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ timeline }),
+      });
+    }
+
+    // 5b. GET /vaults/:id
     const singleVaultMatch = path.match(/^\/vaults\/([^/]+)$/);    if (method === 'GET' && singleVaultMatch) {
       const [, vaultId] = singleVaultMatch;
       const vault = this.vaults.get(decodeURIComponent(vaultId));
