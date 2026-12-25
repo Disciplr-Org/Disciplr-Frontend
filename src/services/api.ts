@@ -315,6 +315,7 @@ export class ApiError extends Error {
     public details: string[] = [],
     public serverError?: string,
     public attempts: number = 1,
+    public code?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -481,10 +482,11 @@ export async function fetchWithPolicy(
 export function classifyCreateError(err: unknown): "rejected" | "unknown" {
   if (
     err instanceof ApiError &&
-    err.status >= 400 &&
-    err.status < 500 &&
-    err.status !== 408 &&
-    err.status !== 429
+    (err.code === "IDEMPOTENCY_KEY_INVALID" ||
+      (err.status >= 400 &&
+        err.status < 500 &&
+        err.status !== 408 &&
+        err.status !== 429))
   ) {
     return "rejected";
   }
@@ -524,6 +526,124 @@ function recordApiFailureBreadcrumb(path: string, status: number, attempts: numb
     message: `api ${status === 0 ? "network-error" : status} ${endpoint}`,
     detail: { status, endpoint, attempts },
   });
+}
+
+let _warnedUnrecognisedBody = false;
+
+/**
+ * Unwraps `{ data: T }` envelope responses when the body is an object with
+ * exactly a `data` key; otherwise returns the bare body as-is.
+ */
+export function unwrapBody<T = unknown>(raw: unknown): T {
+  if (isRecord(raw)) {
+    const keys = Object.keys(raw);
+    if (keys.length === 1 && keys[0] === "data") {
+      return raw.data as T;
+    }
+    return raw as T;
+  }
+  if (Array.isArray(raw)) {
+    return raw as T;
+  }
+  if (!_warnedUnrecognisedBody && import.meta.env?.DEV) {
+    _warnedUnrecognisedBody = true;
+    logger.warn("unwrapBody: response has neither a data envelope nor a recognised body", {
+      type: raw === null ? "null" : typeof raw,
+    });
+  }
+  return raw as T;
+}
+
+function flattenDetailsRecord(record: Record<string, unknown>): string[] {
+  const result: string[] = [];
+  if ("formErrors" in record || "fieldErrors" in record) {
+    if (Array.isArray(record.formErrors)) {
+      for (const item of record.formErrors) {
+        if (typeof item === "string" && item.trim().length > 0) {
+          result.push(item);
+        }
+      }
+    }
+    if (isRecord(record.fieldErrors)) {
+      for (const [field, errs] of Object.entries(record.fieldErrors)) {
+        if (Array.isArray(errs)) {
+          for (const item of errs) {
+            if (typeof item === "string" && item.trim().length > 0) {
+              result.push(`${field}: ${item}`);
+            }
+          }
+        } else if (typeof errs === "string" && errs.trim().length > 0) {
+          result.push(`${field}: ${errs}`);
+        }
+      }
+    }
+    return result;
+  }
+
+  for (const [field, val] of Object.entries(record)) {
+    if (typeof val === "string" && val.trim().length > 0) {
+      result.push(`${field}: ${val}`);
+    } else if (Array.isArray(val)) {
+      for (const item of val) {
+        if (typeof item === "string" && item.trim().length > 0) {
+          result.push(`${field}: ${item}`);
+        }
+      }
+    }
+  }
+  return result;
+}
+
+export interface ParsedErrorBody {
+  code?: string;
+  message?: string;
+  details: string[];
+  serverError?: string;
+}
+
+/**
+ * Parses both legacy `{ error: string, details?: string[] }` and structured
+ * `{ error: { code, message }, details?: Record<string, string[]> }` error bodies.
+ */
+export function parseErrorBody(raw: unknown): ParsedErrorBody {
+  if (!isRecord(raw)) {
+    return { details: [] };
+  }
+
+  let code: string | undefined;
+  let message: string | undefined;
+  let serverError: string | undefined;
+
+  if (typeof raw.error === "string") {
+    serverError = raw.error;
+    message = raw.error;
+  } else if (isRecord(raw.error)) {
+    if (typeof raw.error.code === "string") {
+      code = raw.error.code;
+    }
+    if (typeof raw.error.message === "string") {
+      message = raw.error.message;
+    }
+    serverError = message ?? code;
+  }
+
+  if (!code && typeof raw.code === "string") {
+    code = raw.code;
+  }
+  if (!message && typeof raw.message === "string") {
+    message = raw.message;
+  }
+
+  let details: string[] = [];
+  if (Array.isArray(raw.details)) {
+    details = raw.details.filter(
+      (detail): detail is string => typeof detail === "string" && detail.trim().length > 0,
+    );
+  } else if (isRecord(raw.details)) {
+    details = flattenDetailsRecord(raw.details);
+  }
+
+  return { code, message, details, serverError };
 }
 
 async function request<T>(
@@ -617,9 +737,6 @@ async function request<T>(
   }
 
   const rawBody: unknown = await res.json().catch(() => ({}));
-  const body = isRecord(rawBody)
-    ? (rawBody as { error?: unknown; details?: unknown; data?: T })
-    : {};
   if (!res.ok) {
     if (res.status === 401) {
       clearTokens();
@@ -628,12 +745,12 @@ async function request<T>(
       useConnectivityStore.getState().reportApiFailure(res.status);
     }
     recordApiFailureBreadcrumb(path, res.status, attempts);
-    const serverError = typeof body.error === "string" ? body.error : undefined;
-    const details = Array.isArray(body.details)
-      ? body.details.filter((detail): detail is string => typeof detail === "string")
-      : [];
+    const parsedError = parseErrorBody(rawBody);
+    const serverError = parsedError.serverError;
+    const details = parsedError.details;
     const rawMessage =
-      [serverError, ...details].filter(Boolean).join(": ") || `HTTP ${res.status}`;
+      [parsedError.message ?? serverError, ...details].filter(Boolean).join(": ") ||
+      `HTTP ${res.status}`;
     const message =
       res.status === 400 && isWrongNetworkResponse(serverError, rawMessage)
         ? getNetworkMismatchMessage(getSession().network, APP_EXPECTED_NETWORK)
@@ -644,9 +761,10 @@ async function request<T>(
       details,
       serverError,
       attempts,
+      parsedError.code,
     );
   }
-  return (responseMode === "body" ? rawBody : body.data) as T;
+  return (responseMode === "body" ? rawBody : unwrapBody<T>(rawBody)) as T;
 }
 
 export type ServerExportStatus =

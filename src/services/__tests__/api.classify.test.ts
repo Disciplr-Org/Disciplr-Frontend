@@ -26,4 +26,12 @@ describe("classifyCreateError", () => {
   ])("classifies $label as unknown", ({ value }) => {
     expect(classifyCreateError(value)).toBe("unknown");
   });
+
+  it("classifies IDEMPOTENCY_KEY_INVALID as rejected regardless of status", () => {
+    expect(
+      classifyCreateError(
+        new ApiError("Invalid key", 500, [], undefined, 1, "IDEMPOTENCY_KEY_INVALID"),
+      ),
+    ).toBe("rejected");
+  });
 });
