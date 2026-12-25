@@ -94,7 +94,7 @@ or leave it unset to use offline fixtures. Never put secrets in `VITE_*` values.
 
 | Name | Description |
 | --- | --- |
-| `VITE_API` | Base URL of the Disciplr API including `/api`. Unset = offline fixtures |
+| `VITE_API` | Base URL of the Disciplr API (e.g. `.../api/v1` or `.../api`). Unset = offline fixtures. Accepts both `{ data: T }` envelopes and bare JSON responses, as well as string or `{ code, message }` error bodies. |
 | `VITE_API_TARGET` | Dev-server proxy target for `/api` (default `http://localhost:3000`) |
 | `VITE_DEV_PORT` | Dev server port (default 5173) |
 | `VITE_ERROR_ENDPOINT` | Opt-in error-report collection endpoint. Unset = no network calls |

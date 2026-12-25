@@ -6,6 +6,8 @@ import {
   apiListVaults,
   apiStats,
   getRawApiBase,
+  parseErrorBody,
+  unwrapBody,
   walletHeaders,
 } from "../api";
 import { useConnectivityStore } from "../connectivity";
@@ -344,5 +346,76 @@ describe("api request()", () => {
       expect(serialized).not.toContain("x-network-id");
       expect(serialized).not.toContain(VALID_STELLAR_ADDRESS);
     }
+  });
+});
+
+describe("unwrapBody", () => {
+  it.each([
+    { label: "envelope { data: [1] }", input: { data: [1] }, expected: [1] },
+    { label: "bare array [1]", input: [1], expected: [1] },
+    { label: "bare object { id: 'v1' }", input: { id: "v1" }, expected: { id: "v1" } },
+    {
+      label: "object with data and extra key",
+      input: { data: [1], meta: { total: 1 } },
+      expected: { data: [1], meta: { total: 1 } },
+    },
+  ])("unwraps $label", ({ input, expected }) => {
+    expect(unwrapBody(input)).toEqual(expected);
+  });
+});
+
+describe("parseErrorBody", () => {
+  it.each([
+    {
+      label: "string error and string details",
+      input: { error: "Bad request", details: ["field is required"] },
+      expected: {
+        code: undefined,
+        message: "Bad request",
+        serverError: "Bad request",
+        details: ["field is required"],
+      },
+    },
+    {
+      label: "structured { error: { code, message } }",
+      input: { error: { code: "NOT_FOUND", message: "Vault not found" } },
+      expected: {
+        code: "NOT_FOUND",
+        message: "Vault not found",
+        serverError: "Vault not found",
+        details: [],
+      },
+    },
+    {
+      label: "zod-flattened details object",
+      input: {
+        error: { code: "VALIDATION_ERROR", message: "Invalid input" },
+        details: {
+          formErrors: ["Missing body"],
+          fieldErrors: { name: ["Required"], amount: ["Must be positive"] },
+        },
+      },
+      expected: {
+        code: "VALIDATION_ERROR",
+        message: "Invalid input",
+        serverError: "Invalid input",
+        details: ["Missing body", "name: Required", "amount: Must be positive"],
+      },
+    },
+    {
+      label: "record details object",
+      input: {
+        error: "Validation failed",
+        details: { title: ["Too short"] },
+      },
+      expected: {
+        code: undefined,
+        message: "Validation failed",
+        serverError: "Validation failed",
+        details: ["title: Too short"],
+      },
+    },
+  ])("parses $label", ({ input, expected }) => {
+    expect(parseErrorBody(input)).toEqual(expected);
   });
 });

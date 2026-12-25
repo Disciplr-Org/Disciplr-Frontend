@@ -112,6 +112,12 @@ export interface ApiNotification {
   activityId?: string;
 }
 
+export type FakeApiShape = 'envelope' | 'bare';
+
+export function getFakeApiShape(): FakeApiShape {
+  return process.env.FAKE_API_SHAPE === 'bare' ? 'bare' : 'envelope';
+}
+
 export class FakeApi {
   private vaults: Map<string, ApiVault> = new Map();
   private transactions: ApiActivity[] = [];
@@ -126,6 +132,16 @@ export class FakeApi {
   private bulkCallCount = 0;
   /** Idempotency key → previously returned vault id (for replay). */
   private idempotencyCache: Map<string, string> = new Map();
+  private shape: FakeApiShape = getFakeApiShape();
+
+  private respond(route: Route, payload: unknown, status = 200) {
+    const body = this.shape === 'bare' ? payload : { data: payload };
+    return route.fulfill({
+      status,
+      contentType: 'application/json',
+      body: JSON.stringify(body),
+    });
+  }
 
   constructor(initialVaults: ApiVault[] = [createDefaultSeedVault()]) {
     this.reset(initialVaults);
@@ -247,11 +263,7 @@ export class FakeApi {
         ...v,
         activity: this.transactions.filter((t) => t.vaultId === v.id),
       }));
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ data: allVaults }),
-      });
+      return this.respond(route, allVaults);
     }
 
     // 2. POST /vaults
@@ -265,11 +277,7 @@ export class FakeApi {
         if (existingId) {
           const existing = this.vaults.get(existingId);
           if (existing) {
-            return route.fulfill({
-              status: 200,
-              contentType: 'application/json',
-              body: JSON.stringify({ data: existing }),
-            });
+            return this.respond(route, existing);
           }
         }
       }
