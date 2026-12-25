@@ -4,6 +4,8 @@ export {
   useT,
   useOptionalT,
   isSupportedLocale,
+  detectBrowserLocale,
+  resetMemoryLocaleForTesting,
   LOCALE_STORAGE_KEY,
   resetCatalogLoadWarnings,
   type LocaleProviderProps,
