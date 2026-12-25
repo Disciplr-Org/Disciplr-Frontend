@@ -51,6 +51,8 @@ export interface Milestone {
   status: MilestoneStatus;
   validatedAt?: string;
   dueDate?: string;
+  /** Per-milestone USDC allocation (optional; set by creator on vault creation). */
+  amount?: string;
   evidenceUrl?: string;
 }
 
@@ -85,6 +87,8 @@ export interface Vault {
   contractAddress: string;
   milestones: Milestone[];
   transactions: VaultTransaction[];
+  /** Set by the API once a vault is cancelled by its creator. */
+  cancelledAt?: string;
 }
 
 /**

@@ -371,3 +371,60 @@ describe("Vaults Explorer Page", () => {
     expect(tabpanel).toHaveAttribute("aria-labelledby", activeTab?.id);
   });
 });
+
+describe("Vaults Explorer Page (API mode)", () => {
+  const rows = generateVaults(12);
+
+  beforeEach(() => {
+    vi.stubEnv("VITE_API", "https://api.test");
+    window.localStorage.clear();
+    clearCache();
+    mockUseWallet.mockReturnValue({
+      address: null,
+      isConnecting: false,
+      sessionStatus: "anonymous",
+      connectDemo: vi.fn(),
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("requests one server page from the URL state and paginates from the server total", async () => {
+    const all = vi.spyOn(vaultService, "listVaults");
+    const page = vi.spyOn(vaultService, "listVaultsPage").mockResolvedValue({ items: rows, total: 40 });
+
+    renderVaults("/vaults?status=active&sort=-amount&page=2");
+
+    expect(await screen.findByText("Vault 1")).toBeInTheDocument();
+    expect(page.mock.calls[0][0]).toMatchObject({
+      status: "active",
+      page: 2,
+      sortBy: "amount",
+      sortOrder: "desc",
+    });
+    expect(all).not.toHaveBeenCalled();
+    expect(screen.getByText(/of 40/)).toBeInTheDocument();
+  });
+
+  it("resets an out-of-range page to page 1 in the URL", async () => {
+    vi.spyOn(vaultService, "listVaultsPage").mockImplementation(async (filter) =>
+      filter.page === 1 ? { items: rows.slice(0, 3), total: 3 } : { items: [], total: 3 },
+    );
+
+    renderVaults("/vaults?page=9");
+
+    expect(await screen.findByText("Vault 1")).toBeInTheDocument();
+    expect(screen.getByTestId("location-display")).toHaveTextContent(/^\/vaults$/);
+  });
+
+  it("says that search only covers the loaded page", async () => {
+    vi.spyOn(vaultService, "listVaultsPage").mockResolvedValue({ items: rows, total: 40 });
+
+    renderVaults("/vaults?q=Vault");
+
+    expect(await screen.findByText(/search only covers the vaults on this page/i)).toBeInTheDocument();
+  });
+});

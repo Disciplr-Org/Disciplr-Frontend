@@ -13,6 +13,7 @@ import {
 } from "./validationAdapter";
 import { verifyCreateIntegrity } from "./createIntegrity";
 import { formatDate, formatUsdc } from "../utils/format";
+import { usdcToStroops, allocateStroops, stroopsToUsdc } from "../utils/allocation";
 import { withTimeout, ConnectTimeoutError } from "../utils/withTimeout";
 import { logger } from "../utils/logger";
 import { useConnectivityStore } from "./connectivity";
@@ -28,6 +29,7 @@ import {
 import { isDemoModeActive } from "./demoMode";
 import { env } from "../config/env";
 import { addBreadcrumb, normaliseApiEndpoint } from "../utils/breadcrumbs";
+import { buildTransactionsQuery, type TransactionsApiQuery } from "../utils/transactionsQuery";
 
 export const getRawApiBase = (): string | null => {
   const raw = env.apiBase?.trim();
@@ -57,7 +59,7 @@ const _loggedUnknownTypes = new Set<string>();
  * Fallback activity status used when the API returns an unrecognized `status`
  * string.
  */
-export const FALLBACK_ACTIVITY_STATUS: VaultActivityRecord["status"] = "pending";
+export const FALLBACK_ACTIVITY_STATUS: NonNullable<VaultActivityRecord["status"]> = "pending";
 
 const VALID_VAULT_STATUSES: ReadonlySet<string> = new Set<VaultStatus>([
   "active",
@@ -74,7 +76,7 @@ const VALID_ACTIVITY_TYPES: ReadonlySet<string> = new Set<VaultTransaction["type
   "redirect",
 ]);
 
-const VALID_ACTIVITY_STATUSES: ReadonlySet<string> = new Set<VaultActivityRecord["status"]>([
+const VALID_ACTIVITY_STATUSES: ReadonlySet<string> = new Set<NonNullable<VaultActivityRecord["status"]>>([
   "confirmed",
   "pending",
   "failed",
@@ -122,9 +124,9 @@ export function _resetLoggedUnknownTypes(): void {
   _loggedUnknownTypes.clear();
 }
 
-export function normalizeActivityStatus(status: unknown): VaultActivityRecord["status"] {
+export function normalizeActivityStatus(status: unknown): NonNullable<VaultActivityRecord["status"]> {
   if (typeof status === "string" && VALID_ACTIVITY_STATUSES.has(status)) {
-    return status as VaultActivityRecord["status"];
+    return status as NonNullable<VaultActivityRecord["status"]>;
   }
   return FALLBACK_ACTIVITY_STATUS;
 }
@@ -210,7 +212,7 @@ export function isApiActivity(raw: unknown): raw is ApiActivity {
 export interface ApiVault {
   id: string; name?: string; creator: string; amount: string; status: string; startDate: string; endDate: string;
   verifier: string; successDestination: string; failureDestination: string; createdAt: string; updatedAt: string;
-  milestones: ApiMilestone[]; activity?: ApiActivity[];
+  milestones: ApiMilestone[]; activity?: ApiActivity[]; cancelledAt?: string;
 }
 
 export function parseApiVault(raw: unknown): ParseResult<ApiVault> {
@@ -297,6 +299,7 @@ export function parseApiVault(raw: unknown): ParseResult<ApiVault> {
       updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
       milestones,
       ...(activity !== undefined ? { activity } : {}),
+      ...(typeof raw.cancelledAt === "string" ? { cancelledAt: raw.cancelledAt } : {}),
     },
   };
 }
@@ -332,6 +335,8 @@ export interface FetchPolicyOptions {
   sleep?: SleepFn;
   random?: () => number;
   fetchImpl?: typeof fetch;
+  /** When set, allows exactly one retry of a POST on network failure or 504. */
+  allowPostRetry?: boolean;
 }
 
 export interface FetchPolicyResult {
@@ -396,7 +401,11 @@ export async function fetchWithPolicy(
 ): Promise<FetchPolicyResult> {
   const method = (init?.method ?? "GET").toUpperCase();
   const isIdempotent = method === "GET";
-  const maxRetries = isIdempotent ? (policy?.maxRetries ?? DEFAULT_MAX_RETRIES) : 0;
+  // POSTs with an idempotency key may retry exactly once on network failure/504.
+  const postRetryAllowed = !isIdempotent && (policy?.allowPostRetry ?? false);
+  const maxRetries = isIdempotent
+    ? (policy?.maxRetries ?? DEFAULT_MAX_RETRIES)
+    : postRetryAllowed ? 1 : 0;
   const timeoutMs = policy?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const baseBackoffMs = policy?.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS;
   const sleep = policy?.sleep ?? defaultSleep;
@@ -519,11 +528,11 @@ function recordApiFailureBreadcrumb(path: string, status: number, attempts: numb
 
 async function request<T>(
   path: string,
-  init?: RequestInit & { timeoutMs?: number; responseMode?: "data" | "body" },
+  init?: RequestInit & { timeoutMs?: number; responseMode?: "data" | "body"; idempotencyKey?: string },
 ): Promise<T> {
   const baseUrl = getRawApiBase();
   if (!baseUrl) throw new ApiError("API not configured", 0);
-  const { timeoutMs, responseMode = "data", ...fetchInit } = init ?? {};
+  const { timeoutMs, responseMode = "data", idempotencyKey, ...fetchInit } = init ?? {};
   const callerSignal = fetchInit.signal ?? undefined;
 
   const buildHeaders = (): Record<string, string> => {
@@ -535,8 +544,20 @@ async function request<T>(
     if (token) {
       headers["Authorization"] = `Bearer ${token}`;
     }
+    if (idempotencyKey) {
+      headers["Idempotency-Key"] = idempotencyKey;
+    }
     return headers;
   };
+
+  const policyOptions: FetchPolicyOptions | undefined =
+    timeoutMs !== undefined || idempotencyKey
+      ? {
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+          // A keyed POST may retry once — the server deduplicates via the key.
+          allowPostRetry: Boolean(idempotencyKey),
+        }
+      : undefined;
 
   const doFetch = async () => {
     return fetchWithPolicy(
@@ -545,7 +566,7 @@ async function request<T>(
         ...fetchInit,
         headers: buildHeaders(),
       },
-      timeoutMs !== undefined ? { timeoutMs } : undefined,
+      policyOptions,
     );
   };
 
@@ -792,10 +813,22 @@ export function toVault(v: ApiVault): Vault {
     contractAddress: v.creator, // settlement is simulated by the API; no per-vault contract yet
     milestones,
     transactions: (Array.isArray(v.activity) ? v.activity : []).map(toTx),
+    ...(v.cancelledAt ? { cancelledAt: v.cancelledAt } : {}),
   };
 }
 
-export interface VaultFilter { creator?: string; status?: string | string[] }
+/** Sort fields accepted by the backend `GET /vaults` route. */
+export type VaultSortBy = "createdAt" | "amount" | "endTimestamp" | "status";
+export type VaultSortOrder = "asc" | "desc";
+
+export interface VaultFilter {
+  creator?: string;
+  status?: string | string[];
+  page?: number;
+  pageSize?: number;
+  sortBy?: VaultSortBy;
+  sortOrder?: VaultSortOrder;
+}
 
 /** Reduce a status select (single or list) to its non-blank values. */
 export function normalizeStatusValues(status?: string | string[]): string[] {
@@ -816,19 +849,15 @@ export function buildVaultQuery(filter?: VaultFilter): string {
   for (const status of normalizeStatusValues(filter?.status).sort()) {
     parts.push(`status=${encodeURIComponent(status)}`);
   }
+  if (filter?.page !== undefined) parts.push(`page=${filter.page}`);
+  if (filter?.pageSize !== undefined) parts.push(`pageSize=${filter.pageSize}`);
+  if (filter?.sortBy) parts.push(`sortBy=${filter.sortBy}`);
+  if (filter?.sortOrder) parts.push(`sortOrder=${filter.sortOrder}`);
   return parts.length ? `?${parts.join("&")}` : "";
 }
 
-export const apiListVaults = async (
-  filter?: VaultFilter,
-  signal?: AbortSignal,
-): Promise<Vault[]> => {
-  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
-  const endpoint = `/vaults${buildVaultQuery(filter)}`;
-  const raw = await request<unknown>(endpoint, signal ? { signal } : undefined);
-  if (!Array.isArray(raw)) {
-    throw invalidResponseError(endpoint, ["Expected an array of vaults."]);
-  }
+/** Parse vault rows, dropping (and logging) the ones that fail validation. */
+function parseVaultRows(raw: unknown[], endpoint: string): Vault[] {
   const vaults: Vault[] = [];
   raw.forEach((item, index) => {
     const parsed = parseApiVault(item);
@@ -843,7 +872,68 @@ export const apiListVaults = async (
     vaults.push(toVault(parsed.value));
   });
   return vaults;
+}
+
+export const apiListVaults = async (
+  filter?: VaultFilter,
+  signal?: AbortSignal,
+): Promise<Vault[]> => {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = `/vaults${buildVaultQuery(filter)}`;
+  const raw = await request<unknown>(endpoint, signal ? { signal } : undefined);
+  if (!Array.isArray(raw)) {
+    throw invalidResponseError(endpoint, ["Expected an array of vaults."]);
+  }
+  return parseVaultRows(raw, endpoint);
 };
+
+/** One page of vaults plus the number of vaults matching the filter. */
+export interface VaultsPage {
+  items: Vault[];
+  total: number;
+}
+
+function readPageTotal(raw: unknown): number | null {
+  if (!isRecord(raw)) return null;
+  const pagination = isRecord(raw.pagination) ? raw.pagination : {};
+  for (const value of [pagination.total, pagination.totalItems, raw.total, raw.totalCount, raw.totalItems]) {
+    const total = typeof value === "string" && value.trim() ? Number(value) : value;
+    if (typeof total === "number" && Number.isFinite(total) && total >= 0) return total;
+  }
+  return null;
+}
+
+/** Request one server-paged, server-sorted page of vaults. */
+export async function apiListVaultsPage(
+  filter: VaultFilter = {},
+  signal?: AbortSignal,
+): Promise<VaultsPage> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = `/vaults${buildVaultQuery(filter)}`;
+  const raw = await request<unknown>(endpoint, {
+    responseMode: "body",
+    ...(signal ? { signal } : {}),
+  });
+  const rows = Array.isArray(raw)
+    ? raw
+    : isRecord(raw)
+      ? [raw.data, raw.items, raw.vaults].find((value): value is unknown[] => Array.isArray(value))
+      : undefined;
+  if (!rows) {
+    throw invalidResponseError(endpoint, ["Expected a page of vaults."]);
+  }
+  const items = parseVaultRows(rows, endpoint);
+  const total = readPageTotal(raw);
+  if (total !== null) return { items, total };
+
+  // No total in the response: fall back to what the rows themselves tell us.
+  const pageSize = filter.pageSize ?? rows.length;
+  const offset = ((filter.page ?? 1) - 1) * pageSize;
+  if (rows.length > pageSize) {
+    return { items: items.slice(offset, offset + pageSize), total: items.length };
+  }
+  return { items, total: offset + rows.length };
+}
 
 /** Raw `/transactions` feed (all vaults); callers filter to the vaults they own. */
 export const apiListTransactions = (): Promise<ApiActivity[]> => {
@@ -869,15 +959,34 @@ export async function apiGetVault(id: string): Promise<Vault | undefined> {
 
 export async function apiCreateVault(input: {
   name: string; amount: number; deadline: string; creator: string; verifier: string;
-  successAddress: string; failureAddress: string; milestones: { title: string }[];
+  successAddress: string; failureAddress: string;
+  milestones: { title: string; amount?: string; dueDate?: string }[];
+  idempotencyKey?: string;
 }): Promise<Vault> {
   if (!isApiEnabled()) throw new ApiError("API not configured", 0);
-  const per = input.amount / Math.max(1, input.milestones.length);
+  // All money math in integer stroops to avoid floating-point rounding.
+  const totalStroops = usdcToStroops(String(input.amount));
+  const n = Math.max(1, input.milestones.length);
+
+  // If the user supplied explicit per-milestone amounts, use them directly.
+  // Otherwise fall back to even stroop allocation.
+  const anyAmountSet = input.milestones.some((m) => (m.amount ?? "").trim() !== "");
+  let milestoneStroops: bigint[];
+  if (anyAmountSet) {
+    milestoneStroops = input.milestones.map((m) =>
+      usdcToStroops((m.amount ?? "").trim() || "0"),
+    );
+  } else {
+    milestoneStroops = allocateStroops(totalStroops, n);
+  }
+
   const start = Date.now();
   const end = new Date(input.deadline).getTime();
-  const step = (end - start) / Math.max(1, input.milestones.length);
+  const step = (end - start) / n;
+
   const v = await request<ApiVault>("/vaults", {
     method: "POST",
+    ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     body: JSON.stringify({
       name: input.name,
       creator: input.creator,
@@ -888,8 +997,10 @@ export async function apiCreateVault(input: {
       failureDestination: input.failureAddress,
       milestones: input.milestones.map((m, i) => ({
         title: m.title,
-        amount: Number(per.toFixed(7)),
-        dueDate: new Date(start + step * (i + 1)).toISOString(),
+        amount: stroopsToUsdc(milestoneStroops[i] ?? 0n),
+        dueDate: m.dueDate && m.dueDate.trim()
+          ? new Date(m.dueDate.trim()).toISOString()
+          : new Date(start + step * (i + 1)).toISOString(),
       })),
     }),
   });
@@ -909,12 +1020,13 @@ export async function apiCreateVault(input: {
 }
 
 
-export async function apiValidateNextMilestone(vault: Vault, actor: string): Promise<void> {
+export async function apiValidateNextMilestone(vault: Vault, actor: string, idempotencyKey?: string): Promise<void> {
   if (!isApiEnabled()) throw new ApiError("API not configured", 0);
   const next = vault.milestones.find((m) => m.status === "pending");
   if (!next) throw new Error("No pending milestone to validate.");
   await request(`/vaults/${encodeURIComponent(vault.id)}/milestones/${encodeURIComponent(next.id)}/validate`, {
     method: "POST",
+    ...(idempotencyKey ? { idempotencyKey } : {}),
     body: JSON.stringify({ verifier: actor }),
   });
 }
@@ -924,6 +1036,18 @@ export async function apiFailVault(vault: Vault, actor: string): Promise<void> {
   await request(`/vaults/${encodeURIComponent(vault.id)}/fail`, {
     method: "POST",
     body: JSON.stringify({ verifier: actor }),
+  });
+}
+
+/**
+ * Creator-initiated cancellation (distinct from a verifier failing the vault):
+ * the backend returns locked funds to the creator instead of the failure
+ * destination.
+ */
+export async function apiCancelVault(vaultId: string): Promise<void> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  await request(`/vaults/${encodeURIComponent(vaultId)}/cancel`, {
+    method: "POST",
   });
 }
 
@@ -1081,6 +1205,8 @@ export interface SubmitValidationInput {
   decision: ValidationDecision;
   notes?: string;
   verifier?: string;
+  /** Idempotency key for deduplication on the backend. */
+  idempotencyKey?: string;
 }
 
 export async function apiSubmitValidation(input: SubmitValidationInput): Promise<void> {
@@ -1094,6 +1220,7 @@ export async function apiSubmitValidation(input: SubmitValidationInput): Promise
       : `/vaults/${encodeURIComponent(input.vaultId)}/fail`;
   await request(endpoint, {
     method: "POST",
+    ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     body: JSON.stringify({
       verifier: input.verifier ?? "",
       ...(input.notes ? { notes: input.notes } : {}),
@@ -1102,75 +1229,215 @@ export async function apiSubmitValidation(input: SubmitValidationInput): Promise
   });
 }
 
+/** Maximum number of items allowed in a single bulk verification call. */
+export const MAX_BATCH_SIZE = 100;
+
+/** How long to wait (ms) before retrying a 400 "bulk already in progress" response. */
+export const BULK_RETRY_DELAY_MS = 1_500;
+
+export interface BulkVerificationItem {
+  vaultId: string;
+  milestoneId: string;
+  decision: ValidationDecision;
+  notes?: string;
+  verifier?: string;
+}
+
+export interface BulkVerificationItemResult {
+  milestoneId: string;
+  ok: boolean;
+  error?: string;
+}
+
+/** Parsed per-item result from the backend bulk response. */
+export function parseBulkVerificationResult(
+  raw: unknown,
+): BulkVerificationItemResult | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.milestoneId !== "string" || !r.milestoneId) return null;
+  return {
+    milestoneId: r.milestoneId,
+    ok: r.ok === true,
+    error: typeof r.error === "string" && r.error ? r.error : undefined,
+  };
+}
+
+/**
+ * POST /verifications/bulk with a single chunk (≤ MAX_BATCH_SIZE items).
+ *
+ * On a 400 "bulk already in progress" response, waits BULK_RETRY_DELAY_MS
+ * then retries once. Any other error propagates immediately.
+ *
+ * Returns per-item results keyed by milestoneId. Items missing from the
+ * response are treated as failures.
+ */
+export async function apiSubmitBulkVerifications(
+  items: BulkVerificationItem[],
+  sleep: (ms: number) => Promise<void> = (ms) =>
+    new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<BulkVerificationItemResult[]> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  if (items.length === 0) return [];
+  if (items.length > MAX_BATCH_SIZE) {
+    throw new RangeError(
+      `Bulk verification chunk exceeds MAX_BATCH_SIZE (${MAX_BATCH_SIZE}). Got ${items.length}.`,
+    );
+  }
+
+  const doPost = () =>
+    request<unknown>("/verifications/bulk", {
+      method: "POST",
+      body: JSON.stringify({ items }),
+    });
+
+  let rawResult: unknown;
+  try {
+    rawResult = await doPost();
+  } catch (err) {
+    // Backend returns 400 when a concurrent bulk call is already in flight
+    // from the same verifier. Retry once after a brief delay.
+    if (err instanceof ApiError && err.status === 400) {
+      await sleep(BULK_RETRY_DELAY_MS);
+      rawResult = await doPost(); // propagates if it fails again
+    } else {
+      throw err;
+    }
+  }
+
+  // Normalise the response — backend may wrap in { data: [...] }.
+  const rawItems: unknown[] = Array.isArray(rawResult)
+    ? rawResult
+    : Array.isArray((rawResult as Record<string, unknown> | null)?.["data"])
+      ? ((rawResult as Record<string, unknown>)["data"] as unknown[])
+      : [];
+
+  return rawItems
+    .map(parseBulkVerificationResult)
+    .filter((r): r is BulkVerificationItemResult => r !== null);
+}
+
 export interface ListActivityOptions {
   vaultId?: string;
 }
 
 export async function apiListActivity(options: ListActivityOptions = {}): Promise<VaultActivityRecord[]> {
   if (!isApiEnabled()) throw new ApiError("API not configured", 0);
-  const query = options.vaultId ? `?vaultId=${encodeURIComponent(options.vaultId)}` : "";
-  const txEndpoint = `/transactions${query}`;
-  const [rawActs, rawVaults] = await Promise.all([
-    request<unknown>(txEndpoint, { headers: walletHeaders() }),
-    request<unknown>("/vaults"),
-  ]);
-  if (!Array.isArray(rawActs)) {
-    throw invalidResponseError(txEndpoint, ["Expected an array of activities."]);
+  const rows: VaultActivityRecord[] = [];
+  let cursor: string | undefined;
+  let hasMore = true;
+  while (hasMore) {
+    const page = await apiListTransactionsPage(
+      { ...(options.vaultId ? { vaultId: options.vaultId } : {}), sort: "timestamp", dir: "desc" },
+      { cursor, limit: 100 },
+    );
+    rows.push(...page.rows);
+    cursor = page.nextCursor ?? undefined;
+    hasMore = page.hasMore;
   }
-  if (!Array.isArray(rawVaults)) {
-    throw invalidResponseError("/vaults", ["Expected an array of vaults."]);
+  return rows;
+}
+
+export interface ApiTransactionsPage {
+  rows: VaultActivityRecord[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  total?: number;
+}
+
+export function parseApiTransactionsPage(raw: unknown): ParseResult<ApiTransactionsPage> {
+  if (!isRecordValue(raw) || !Array.isArray(raw.data) || !isRecordValue(raw.pagination)) {
+    return { ok: false, issues: ["Transactions response must include data and pagination."] };
   }
 
-  const vaults: ApiVault[] = [];
-  rawVaults.forEach((item, index) => {
-    const parsed = parseApiVault(item);
-    if (!parsed.ok) {
-      logger.warn("Dropping invalid vault from /vaults response in apiListActivity", {
-        index,
-        issues: parsed.issues,
-      });
+  const pagination = raw.pagination;
+  if (typeof pagination.has_more !== "boolean") {
+    return { ok: false, issues: ["Transactions pagination has_more must be a boolean."] };
+  }
+  if (pagination.next_cursor !== undefined && pagination.next_cursor !== null && typeof pagination.next_cursor !== "string") {
+    return { ok: false, issues: ["Transactions pagination next_cursor must be a string or null."] };
+  }
+  if (pagination.has_more && typeof pagination.next_cursor !== "string") {
+    return { ok: false, issues: ["Transactions pagination must include next_cursor when has_more is true."] };
+  }
+  const total = pagination.total;
+  if (total !== undefined && (typeof total !== "number" || !Number.isFinite(total) || total < 0)) {
+    return { ok: false, issues: ["Transactions pagination total must be a non-negative number."] };
+  }
+
+  const rows: VaultActivityRecord[] = [];
+  const issues: string[] = [];
+  raw.data.forEach((value, index) => {
+    const prefix = `Transactions data[${index}]`;
+    if (!isRecordValue(value)) {
+      issues.push(`${prefix} must be an object.`);
       return;
     }
-    vaults.push(parsed.value);
-  });
 
-  const acts: ApiActivity[] = [];
-  rawActs.forEach((item, index) => {
-    const parsed = parseApiActivity(item);
-    if (!parsed.ok) {
-      logger.warn("Dropping invalid activity from API response", {
-        endpoint: txEndpoint,
-        index,
-        issues: parsed.issues,
-      });
+    const type = value.type;
+    const amount = parseFiniteAmount(value.amount, Number.NaN);
+    const timestamp = value.stellar_timestamp ?? value.created_at;
+    const rowIssues: string[] = [];
+    if (typeof value.id !== "string" || value.id.length === 0) rowIssues.push(`${prefix}.id must be a non-empty string.`);
+    if (typeof type !== "string") rowIssues.push(`${prefix}.type is invalid.`);
+    if (!Number.isFinite(amount)) rowIssues.push(`${prefix}.amount must be finite.`);
+    if (typeof timestamp !== "string" || !Number.isFinite(new Date(timestamp).getTime())) rowIssues.push(`${prefix} timestamp is invalid.`);
+    if (value.vault_id !== undefined && value.vault_id !== null && typeof value.vault_id !== "string") {
+      rowIssues.push(`${prefix}.vault_id must be a string.`);
+    }
+    if (rowIssues.length > 0) {
+      issues.push(...rowIssues);
       return;
     }
-    acts.push(parsed.value);
-  });
 
-  const names = new Map(vaults.map((v) => [v.id, v] as const));
-  return acts.map((a) => {
-    const v = names.get(a.vaultId);
-    const ts = new Date(a.createdAt);
-    const normalizedType = normalizeActivityType(a.type);
-    return {
-      id: a.id,
-      type: normalizedType,
-      vaultId: a.vaultId,
-      vault: v ? v.name || a.vaultId : a.vaultId,
-      amount: parseFiniteAmount(a.amount, 0),
-      amountExact: a.amount,
-      fee: a.fee == null ? null : parseFiniteAmount(a.fee, 0),
-      ...(a.fee != null ? { feeExact: String(a.fee) } : {}),
-      block: 0,
-      hash: a.hash,
-      status: normalizeActivityStatus(a.status),
-      from: v?.creator ?? "",
-      to: normalizedType === "redirect" ? (v ? v.failureDestination ?? "" : "") : (v ? v.successDestination ?? "" : ""),
-      timestamp: ts,
-      memo: a.memo,
-    };
+    const ledger = value.stellar_ledger;
+    rows.push({
+      id: value.id as string,
+      type: normalizeActivityType(type),
+      ...(typeof value.vault_id === "string" ? { vaultId: value.vault_id } : {}),
+      vault: typeof value.vault_id === "string" ? value.vault_id : "—",
+      amount,
+      amountExact: String(value.amount),
+      fee: value.fee == null ? null : parseFiniteAmount(value.fee, 0),
+      ...(value.fee != null ? { feeExact: String(value.fee) } : {}),
+      block: typeof ledger === "number" && Number.isFinite(ledger) ? ledger : 0,
+      hash: typeof value.tx_hash === "string" ? value.tx_hash : "",
+      status: normalizeActivityStatus(value.status ?? "confirmed"),
+      from: typeof value.from_account === "string" ? value.from_account : "",
+      to: typeof value.to_account === "string" ? value.to_account : "",
+      timestamp: new Date(timestamp as string),
+      memo: typeof value.memo === "string" ? value.memo : "",
+    });
   });
+  if (issues.length > 0) return { ok: false, issues };
+
+  return {
+    ok: true,
+    value: {
+      rows,
+      nextCursor: typeof pagination.next_cursor === "string" ? pagination.next_cursor : null,
+      hasMore: pagination.has_more,
+      ...(typeof total === "number" ? { total } : {}),
+    },
+  };
+}
+
+export async function apiListTransactionsPage(
+  query: TransactionsApiQuery,
+  options: { cursor?: string; limit?: number; signal?: AbortSignal } = {},
+): Promise<ApiTransactionsPage> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const params = buildTransactionsQuery(query, options);
+  const queryString = params.toString();
+  const endpoint = `/transactions${queryString ? `?${queryString}` : ""}`;
+  const raw = await request<unknown>(endpoint, {
+    signal: options.signal,
+    headers: walletHeaders(),
+    responseMode: "body",
+  });
+  const parsed = parseApiTransactionsPage(raw);
+  if (!parsed.ok) throw invalidResponseError(endpoint, parsed.issues);
+  return parsed.value;
 }
 
 export interface ApiStats {
@@ -1635,5 +1902,193 @@ export async function apiGetOrgRisk(
   const parsed = parseApiOrgRiskAnalytics(raw);
   if (!parsed.ok) throw invalidResponseError(endpoint, parsed.issues);
   if (parsed.value.orgId !== orgId) throw invalidResponseError(endpoint, ["Response orgId does not match the requested organization."]);
+  return parsed.value;
+}
+
+export const API_SCOPES = ["analytics:read", "vaults:read", "vaults:write"] as const;
+export type ApiScope = (typeof API_SCOPES)[number];
+export type ApiKeyStatus = "active" | "revoked";
+
+export interface ApiKeyRecord {
+  id: string;
+  label: string;
+  scopes: ApiScope[];
+  createdAt: string;
+  lastUsedAt: string | null;
+  status: ApiKeyStatus;
+  prefix?: string;
+}
+
+export interface ApiKeyWithSecret {
+  apiKey: ApiKeyRecord;
+  secret: string;
+}
+
+const API_SCOPE_SET = new Set<string>(API_SCOPES);
+
+function isApiScope(value: unknown): value is ApiScope {
+  return typeof value === "string" && API_SCOPE_SET.has(value);
+}
+
+export function parseApiKeyRecord(raw: unknown): ParseResult<ApiKeyRecord> {
+  if (!isRecord(raw)) {
+    return { ok: false, issues: ["API key record must be an object."] };
+  }
+  const issues: string[] = [];
+  const id = typeof raw.id === "string" && raw.id.trim() ? raw.id : null;
+  if (!id) issues.push("id must be a non-empty string.");
+
+  const label = typeof raw.label === "string" ? raw.label : null;
+  if (label === null) issues.push("label must be a string.");
+
+  if (!Array.isArray(raw.scopes)) {
+    issues.push("scopes must be an array.");
+  }
+  const scopes = Array.isArray(raw.scopes) ? raw.scopes.filter(isApiScope) : [];
+
+  const createdAt = typeof raw.createdAt === "string" && raw.createdAt ? raw.createdAt : null;
+  if (!createdAt) issues.push("createdAt must be a non-empty string.");
+
+  const lastUsedAt =
+    raw.lastUsedAt === null || raw.lastUsedAt === undefined
+      ? null
+      : typeof raw.lastUsedAt === "string"
+        ? raw.lastUsedAt
+        : null;
+
+  let status: ApiKeyStatus = "active";
+  if (raw.status === "revoked" || raw.revokedAt != null || raw.revoked === true) {
+    status = "revoked";
+  } else if (raw.status !== undefined && raw.status !== "active") {
+    issues.push("status must be 'active' or 'revoked'.");
+  }
+
+  if (issues.length > 0 || !id || label === null || !createdAt) {
+    return { ok: false, issues };
+  }
+
+  return {
+    ok: true,
+    value: {
+      id,
+      label,
+      scopes,
+      createdAt,
+      lastUsedAt,
+      status,
+      ...(typeof raw.prefix === "string" ? { prefix: raw.prefix } : {}),
+    },
+  };
+}
+
+export function parseApiKeyList(raw: unknown): ParseResult<ApiKeyRecord[]> {
+  const list = Array.isArray(raw)
+    ? raw
+    : isRecord(raw) && Array.isArray(raw.apiKeys)
+      ? raw.apiKeys
+      : isRecord(raw) && Array.isArray(raw.keys)
+        ? raw.keys
+        : isRecord(raw) && Array.isArray(raw.data)
+          ? raw.data
+          : null;
+
+  if (!list) {
+    return { ok: false, issues: ["API keys response must be an array or contain apiKeys/keys/data array."] };
+  }
+
+  const parsed: ApiKeyRecord[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const item = parseApiKeyRecord(list[i]);
+    if (!item.ok) {
+      return { ok: false, issues: item.issues.map((issue) => `[${i}] ${issue}`) };
+    }
+    parsed.push(item.value);
+  }
+  return { ok: true, value: parsed };
+}
+
+export function parseApiKeyWithSecret(raw: unknown): ParseResult<ApiKeyWithSecret> {
+  if (!isRecord(raw)) {
+    return { ok: false, issues: ["API key secret response must be an object."] };
+  }
+
+  const secret =
+    typeof raw.secret === "string" && raw.secret.length > 0
+      ? raw.secret
+      : typeof raw.plaintextSecret === "string" && raw.plaintextSecret.length > 0
+        ? raw.plaintextSecret
+        : typeof raw.key === "string" && raw.key.length > 0
+          ? raw.key
+          : null;
+
+  if (!secret) {
+    return { ok: false, issues: ["Response must include a non-empty plaintext secret."] };
+  }
+
+  const keyCandidate = isRecord(raw.apiKey) ? raw.apiKey : isRecord(raw.keyRecord) ? raw.keyRecord : raw;
+  const parsedKey = parseApiKeyRecord(keyCandidate);
+  if (!parsedKey.ok) {
+    return { ok: false, issues: parsedKey.issues };
+  }
+
+  return {
+    ok: true,
+    value: {
+      apiKey: parsedKey.value,
+      secret,
+    },
+  };
+}
+
+export async function apiListApiKeys(signal?: AbortSignal): Promise<ApiKeyRecord[]> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = "/api/api-keys";
+  const raw = await request<unknown>(endpoint, { method: "GET", signal, responseMode: "body" });
+  const parsed = parseApiKeyList(raw);
+  if (!parsed.ok) throw invalidResponseError(endpoint, parsed.issues);
+  return parsed.value;
+}
+
+export async function apiCreateApiKey(
+  input: { label: string; scopes: ApiScope[] },
+  signal?: AbortSignal,
+): Promise<ApiKeyWithSecret> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = "/api/api-keys";
+  const raw = await request<unknown>(endpoint, {
+    method: "POST",
+    body: JSON.stringify(input),
+    signal,
+    responseMode: "body",
+  });
+  const parsed = parseApiKeyWithSecret(raw);
+  if (!parsed.ok) throw invalidResponseError(endpoint, parsed.issues);
+  return parsed.value;
+}
+
+export async function apiRotateApiKey(id: string, signal?: AbortSignal): Promise<ApiKeyWithSecret> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = `/api/api-keys/${encodeURIComponent(id)}/rotate`;
+  const raw = await request<unknown>(endpoint, {
+    method: "POST",
+    signal,
+    responseMode: "body",
+  });
+  const parsed = parseApiKeyWithSecret(raw);
+  if (!parsed.ok) throw invalidResponseError(endpoint, parsed.issues);
+  return parsed.value;
+}
+
+export async function apiRevokeApiKey(id: string, signal?: AbortSignal): Promise<ApiKeyRecord> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = `/api/api-keys/${encodeURIComponent(id)}/revoke`;
+  const raw = await request<unknown>(endpoint, {
+    method: "POST",
+    signal,
+    responseMode: "body",
+  });
+  const candidate = isRecord(raw) && isRecord(raw.apiKey) ? raw.apiKey : raw;
+  const parsed = parseApiKeyRecord(candidate);
+  if (!parsed.ok) throw invalidResponseError(endpoint, parsed.issues);
   return parsed.value;
 }

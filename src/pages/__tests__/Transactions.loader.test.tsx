@@ -5,15 +5,20 @@ import Transactions from "../Transactions";
 import { useConnectivityStore } from "../../services/connectivity";
 import * as vaultService from "../../services/vaultService";
 import type { VaultActivityRecord } from "../../services/vaultService";
+import type { ApiTransactionsPage } from "../../services/api";
 
 vi.mock("../../context/WalletContext", () => ({
-  useWallet: () => ({ network: "TESTNET" }),
+  useWallet: () => ({ network: "TESTNET", isDemo: false }),
 }));
 
-vi.mock("../../services/api", () => ({
-  isApiEnabled: () => true,
-  API_BASE: "https://api.disciplr.app",
-}));
+vi.mock("../../services/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/api")>();
+  return {
+    ...actual,
+    isApiEnabled: () => true,
+    apiListTransactionsPage: vi.fn(),
+  };
+});
 
 function makeRecord(overrides: Partial<VaultActivityRecord> & { id: string; vault: string; timestamp: Date }): VaultActivityRecord {
   return {
@@ -39,6 +44,10 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+function makePage(rows: VaultActivityRecord[]): ApiTransactionsPage {
+  return { rows, nextCursor: null, hasMore: false };
+}
+
 describe("Transactions", () => {
   beforeEach(() => {
     useConnectivityStore.getState().reset();
@@ -48,8 +57,8 @@ describe("Transactions", () => {
   it("shows loading state then renders rows sorted by timestamp descending", async () => {
     const older = makeRecord({ id: "tx-old", vault: "Older Vault", timestamp: new Date("2025-01-01T00:00:00Z") });
     const newer = makeRecord({ id: "tx-new", vault: "Newer Vault", timestamp: new Date("2025-01-02T00:00:00Z") });
-    const req = deferred<VaultActivityRecord[]>();
-    vi.spyOn(vaultService, "listAllActivity").mockReturnValueOnce(req.promise);
+    const req = deferred<ApiTransactionsPage>();
+    vi.spyOn(vaultService, "listTransactionsPage").mockReturnValueOnce(req.promise);
 
     render(
       <MemoryRouter>
@@ -60,7 +69,7 @@ describe("Transactions", () => {
     expect(screen.getByText("Loading activity...")).toBeInTheDocument();
 
     await act(async () => {
-      req.resolve([older, newer]);
+      req.resolve(makePage([newer, older]));
       await req.promise;
     });
 
@@ -71,7 +80,7 @@ describe("Transactions", () => {
   });
 
   it("clears previous error on recovery reload and applies latest response", async () => {
-    const listSpy = vi.spyOn(vaultService, "listAllActivity");
+    const listSpy = vi.spyOn(vaultService, "listTransactionsPage");
     listSpy.mockRejectedValueOnce(new Error("Network down"));
 
     useConnectivityStore.getState().setStatus("api-down");
@@ -86,7 +95,7 @@ describe("Transactions", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("Network down");
     });
 
-    const recoveryReq = deferred<VaultActivityRecord[]>();
+    const recoveryReq = deferred<ApiTransactionsPage>();
     listSpy.mockReturnValueOnce(recoveryReq.promise);
 
     act(() => {
@@ -98,9 +107,9 @@ describe("Transactions", () => {
     expect(screen.getByText("Loading activity...")).toBeInTheDocument();
 
     await act(async () => {
-      recoveryReq.resolve([
+      recoveryReq.resolve(makePage([
         makeRecord({ id: "tx-rec", vault: "Recovered Vault", timestamp: new Date("2025-02-01T00:00:00Z") }),
-      ]);
+      ]));
       await recoveryReq.promise;
     });
 
@@ -108,10 +117,10 @@ describe("Transactions", () => {
   });
 
   it("ignores stale responses when two overlapping calls resolve out of order", async () => {
-    const first = deferred<VaultActivityRecord[]>();
-    const second = deferred<VaultActivityRecord[]>();
+    const first = deferred<ApiTransactionsPage>();
+    const second = deferred<ApiTransactionsPage>();
 
-    const listSpy = vi.spyOn(vaultService, "listAllActivity");
+    const listSpy = vi.spyOn(vaultService, "listTransactionsPage");
     listSpy.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
 
     useConnectivityStore.getState().setStatus("api-down");
@@ -133,9 +142,9 @@ describe("Transactions", () => {
 
     // Second request resolves first
     await act(async () => {
-      second.resolve([
+      second.resolve(makePage([
         makeRecord({ id: "tx-2", vault: "Second Response Vault", timestamp: new Date("2025-03-02T00:00:00Z") }),
-      ]);
+      ]));
       await second.promise;
     });
 
@@ -143,9 +152,9 @@ describe("Transactions", () => {
 
     // First (stale) request resolves last and must be ignored
     await act(async () => {
-      first.resolve([
+      first.resolve(makePage([
         makeRecord({ id: "tx-1", vault: "First Stale Vault", timestamp: new Date("2025-03-01T00:00:00Z") }),
-      ]);
+      ]));
       await first.promise;
     });
 
@@ -155,8 +164,8 @@ describe("Transactions", () => {
 
   it("does not update state or log console errors when unmounted before resolve", async () => {
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const pending = deferred<VaultActivityRecord[]>();
-    vi.spyOn(vaultService, "listAllActivity").mockReturnValueOnce(pending.promise);
+    const pending = deferred<ApiTransactionsPage>();
+    vi.spyOn(vaultService, "listTransactionsPage").mockReturnValueOnce(pending.promise);
 
     const { unmount } = render(
       <MemoryRouter>
@@ -167,9 +176,9 @@ describe("Transactions", () => {
     unmount();
 
     await act(async () => {
-      pending.resolve([
+      pending.resolve(makePage([
         makeRecord({ id: "tx-late", vault: "Late Vault", timestamp: new Date("2025-04-01T00:00:00Z") }),
-      ]);
+      ]));
       await pending.promise;
     });
 
