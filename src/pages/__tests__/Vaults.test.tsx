@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import Vaults from "../Vaults";
 import * as vaultService from "../../services/vaultService";
+import * as csvUtils from "../../utils/csv";
 import { clearCache } from "../../services/queryCache";
 import type { Vault } from "../../types/vault";
 
@@ -426,5 +427,72 @@ describe("Vaults Explorer Page (API mode)", () => {
     renderVaults("/vaults?q=Vault");
 
     expect(await screen.findByText(/search only covers the vaults on this page/i)).toBeInTheDocument();
+  });
+});
+
+describe("Vaults CSV export", () => {
+  beforeEach(() => {
+    clearCache();
+    mockUseWallet.mockReturnValue({
+      address: "GCREATOR_USER",
+      sessionStatus: "authenticated",
+      connectDemo: vi.fn(),
+      isConnecting: false,
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("exports all 30 filtered vaults across 3 pages and announces confirmation", async () => {
+    const vaults = generateVaults(30);
+    vi.spyOn(vaultService, "listVaults").mockResolvedValue(vaults);
+    const downloadSpy = vi.spyOn(csvUtils, "downloadCsv").mockImplementation(() => {});
+
+    renderVaults("/vaults");
+    expect(await screen.findByText("Vault 30")).toBeInTheDocument();
+
+    const exportBtn = screen.getByRole("button", { name: /export csv/i });
+    expect(exportBtn).toBeEnabled();
+    await userEvent.click(exportBtn);
+
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
+    const [csv, filename] = downloadSpy.mock.calls[0];
+    expect(csv.split("\r\n")).toHaveLength(31);
+    expect(filename).toMatch(/^vaults-all-\d{8}\.csv$/);
+    expect(screen.getByRole("status")).toHaveTextContent(/Exported 30 vaults to vaults-all-\d{8}\.csv/);
+  });
+
+  it("escapes formula-injection names, preserves 0.0000001 precision, and includes status in filename", async () => {
+    const vaults = generateVaults(1);
+    vaults[0] = {
+      ...vaults[0],
+      name: '=HYPERLINK("http://evil")',
+      status: "active",
+      amount: 0.0000001,
+    };
+    vi.spyOn(vaultService, "listVaults").mockResolvedValue(vaults);
+    const downloadSpy = vi.spyOn(csvUtils, "downloadCsv").mockImplementation(() => {});
+
+    renderVaults("/vaults?scope=mine&status=active");
+    expect(await screen.findByRole("button", { name: /export csv/i })).toBeEnabled();
+
+    await userEvent.click(screen.getByRole("button", { name: /export csv/i }));
+
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
+    const [csv, filename] = downloadSpy.mock.calls[0];
+    expect(csv).toContain('"\'=HYPERLINK(""http://evil"")"');
+    expect(csv).toContain(",0.0000001,USDC,");
+    expect(filename).toMatch(/^vaults-mine-active-\d{8}\.csv$/);
+  });
+
+  it("disables Export CSV when the filtered list is empty", async () => {
+    vi.spyOn(vaultService, "listVaults").mockResolvedValue(generateVaults(3));
+
+    renderVaults("/vaults?q=nonexistent-vault-xyz");
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /export csv/i })).toBeDisabled();
+    });
   });
 });
