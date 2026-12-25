@@ -225,6 +225,62 @@
   cursor: pointer;
 }
 
+.vault-timeline__events {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.vault-timeline__event {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  padding: 0.6rem 0.75rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.vault-timeline__event-type {
+  font-weight: 600;
+  flex: 1 1 100%;
+  margin-bottom: 0;
+}
+
+.vault-timeline__event-actor {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.vault-timeline__event-time {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.vault-timeline__tx-link {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  margin-left: auto;
+}
+
+.vault-timeline__show-all {
+  margin-top: 0.75rem;
+}
+
+.vault-timeline__derived-hint {
+  color: var(--muted);
+  margin: 0.5rem 0 0;
+  font-style: italic;
+}
+
 .vault-info-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -438,7 +494,8 @@
   .vault-tx-row__copy-btn,
   .vault-tx-row__explorer-link,
   .vault-network-banner,
-  .vault-timeline__calendar-controls {
+  .vault-timeline__calendar-controls,
+  .vault-timeline__show-all {
     display: none !important;
   }
 

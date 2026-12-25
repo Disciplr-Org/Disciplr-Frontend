@@ -6,6 +6,8 @@ import { MilestoneTracker } from "../MilestoneTracker";
 import { Text } from "../Text";
 import { useWallet, type WalletNetwork } from "../../context/WalletContext";
 import { useVaultActions } from "../../hooks/useVaultActions";
+import type { VaultTimelineSource } from "../../hooks/useVaultDetail";
+import type { ApiTimelineEvent } from "../../services/vaultService";
 import type { Vault } from "../../types/vault";
 import { NetworkFooterBanner } from "./NetworkFooterBanner";
 import { VaultCard } from "./VaultCard";
@@ -19,6 +21,10 @@ export interface VaultDetailContentProps {
   vault: Vault;
   walletAddress: string | null;
   walletNetwork: WalletNetwork | null;
+  /** Server timeline events, or null when the derived fallback is used. */
+  timeline: ApiTimelineEvent[] | null;
+  /** Which source the timeline card renders (API events or derived stages). */
+  timelineSource: VaultTimelineSource;
   onChanged?: () => void;
 }
 
@@ -26,6 +32,8 @@ export function VaultDetailContent({
   vault,
   walletAddress,
   walletNetwork,
+  timeline,
+  timelineSource,
   onChanged,
 }: VaultDetailContentProps) {
   const t = useT();
@@ -71,7 +79,13 @@ export function VaultDetailContent({
         onActionClick={handleActionClick}
       />
 
-      <VaultTimelineCard vault={vault} isActive={isActive} />
+      <VaultTimelineCard
+        vault={vault}
+        isActive={isActive}
+        timeline={timeline}
+        timelineSource={timelineSource}
+        network={network}
+      />
 
       <VaultInfoSection vault={vault} network={network} />
 

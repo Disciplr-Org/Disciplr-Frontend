@@ -209,6 +209,145 @@ export function isApiActivity(raw: unknown): raw is ApiActivity {
   return parseApiActivity(raw).ok;
 }
 
+/**
+ * Neutral label bucket for a timeline event. Unknown backend discriminators
+ * (`action` for audit rows, `type` for transactions) map to "unknown" so the
+ * card renders a neutral label instead of crashing.
+ */
+export type ApiTimelineEventLabel =
+  | "create"
+  | "validate"
+  | "release"
+  | "redirect"
+  | "cancel"
+  | "update"
+  | "unknown";
+
+/** A single validated entry of `GET /vaults/:id/timeline`. */
+export interface ApiTimelineEvent {
+  /** Stable render key derived from the event's own fields (never an index). */
+  id: string;
+  /** Whether the event came from an audit log row or a transaction row. */
+  kind: "audit" | "transaction";
+  /** Raw backend discriminator, kept for diagnostics-free neutral rendering. */
+  eventType: string;
+  /** Coarse label bucket used by the UI. */
+  label: ApiTimelineEventLabel;
+  /** ISO timestamp of the event. */
+  timestamp: string;
+  /** Best-effort actor: an address when the backend recorded one, else null. */
+  actor: string | null;
+  /** Transaction hash when the event is a transaction row, else null. */
+  txHash: string | null;
+  /** Raw amount string when present and finite, else null. */
+  amount: string | null;
+}
+
+const TIMELINE_LABEL_BY_RAW_TYPE: ReadonlyMap<string, ApiTimelineEventLabel> = new Map([
+  // Transaction rows (`data.type`).
+  ["create", "create"],
+  ["creation", "create"],
+  ["validate", "validate"],
+  ["validation", "validate"],
+  ["release", "release"],
+  ["redirect", "redirect"],
+  ["cancel", "cancel"],
+  ["cancelled", "cancel"],
+  // Audit rows (`data.action`).
+  ["vault.created", "create"],
+  ["vault.updated", "update"],
+  ["vault.cancelled", "cancel"],
+]);
+
+/**
+ * Maps a raw timeline discriminator (audit `action` or transaction `type`) to a
+ * label bucket. Unknown-but-well-formed strings map to "unknown"; missing or
+ * non-string values return null so the caller can report a parse issue.
+ */
+export function normalizeTimelineEventType(raw: unknown): ApiTimelineEventLabel | null {
+  if (typeof raw !== "string") return null;
+  const key = raw.trim().toLowerCase();
+  if (key.length === 0) return null;
+  return TIMELINE_LABEL_BY_RAW_TYPE.get(key) ?? "unknown";
+}
+
+function pickTimelineActor(data: Record<string, unknown>): string | null {
+  for (const key of ["verifier", "creator", "from_account", "actor_user_id"]) {
+    const value = data[key];
+    if (typeof value === "string" && value.trim().length > 0) return value;
+  }
+  return null;
+}
+
+/**
+ * Validates one raw timeline item `{ timestamp, data }` as returned by
+ * `GET /vaults/:id/timeline`. Mirrors parseApiActivity: structural failures
+ * produce issue codes (never raw payload values) and unknown event types are
+ * accepted with a neutral "unknown" label instead of being rejected.
+ */
+export function parseApiTimelineEvent(raw: unknown): ParseResult<ApiTimelineEvent> {
+  if (!isRecord(raw)) {
+    return { ok: false, issues: ["Timeline event must be an object."] };
+  }
+  const issues: string[] = [];
+  const data = isRecord(raw.data) ? raw.data : {};
+  if (raw.data !== undefined && raw.data !== null && !isRecord(raw.data)) {
+    issues.push("Timeline event data must be an object when present.");
+  }
+
+  const rawTimestamp = raw.timestamp ?? raw.createdAt ?? data.createdAt ?? data.created_at;
+  if (
+    typeof rawTimestamp !== "string" ||
+    rawTimestamp.trim().length === 0 ||
+    Number.isNaN(Date.parse(rawTimestamp))
+  ) {
+    issues.push("Timeline event timestamp must be a parseable date string.");
+  }
+
+  if (data.action !== undefined && typeof data.action !== "string") {
+    issues.push("Timeline event action must be a string when present.");
+  }
+  if (data.type !== undefined && typeof data.type !== "string") {
+    issues.push("Timeline event type must be a string when present.");
+  }
+  const label = normalizeTimelineEventType(data.action ?? data.type);
+  if (label === null) {
+    issues.push("Timeline event must carry an action or a type.");
+  }
+  if (data.tx_hash !== undefined && data.tx_hash !== null && typeof data.tx_hash !== "string") {
+    issues.push("Timeline event tx_hash must be a string when present.");
+  }
+  if (data.amount !== undefined && data.amount !== null && !isFiniteNumericValue(data.amount)) {
+    issues.push("Timeline event amount must be a finite numeric value when present.");
+  }
+
+  if (issues.length > 0) return { ok: false, issues };
+
+  const timestamp = rawTimestamp as string;
+  const eventType = String((data.action ?? data.type) as string);
+  const txHash =
+    typeof data.tx_hash === "string" && data.tx_hash.trim().length > 0 ? data.tx_hash : null;
+  return {
+    ok: true,
+    value: {
+      id: `${eventType}@${timestamp}${txHash ? `#${txHash}` : ""}`,
+      kind: data.action !== undefined ? "audit" : "transaction",
+      eventType,
+      label: label as ApiTimelineEventLabel,
+      timestamp,
+      actor: pickTimelineActor(data),
+      txHash,
+      amount: data.amount != null && isFiniteNumericValue(data.amount)
+        ? String(data.amount)
+        : null,
+    },
+  };
+}
+
+export function isApiTimelineEvent(raw: unknown): raw is ApiTimelineEvent {
+  return parseApiTimelineEvent(raw).ok;
+}
+
 export interface ApiVault {
   id: string; name?: string; creator: string; amount: string; status: string; startDate: string; endDate: string;
   verifier: string; successDestination: string; failureDestination: string; createdAt: string; updatedAt: string;
@@ -955,6 +1094,57 @@ export async function apiGetVault(id: string): Promise<Vault | undefined> {
     if (e instanceof ApiError && e.status === 404) return undefined;
     throw e;
   }
+}
+
+/**
+ * Authoritative event list for a vault: `GET /vaults/:id/timeline` returning
+ * `{ timeline: [{ timestamp, data }] }` (audit rows and transaction rows,
+ * chronologically ascending). Malformed entries are dropped with a warning
+ * that carries only the index and the issue codes — never the raw payload.
+ */
+export async function apiGetVaultTimeline(
+  id: string,
+  signal?: AbortSignal,
+): Promise<ApiTimelineEvent[]> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = `/vaults/${encodeURIComponent(id)}/timeline`;
+  const raw = await request<unknown>(endpoint, {
+    responseMode: "body",
+    ...(signal ? { signal } : {}),
+  });
+
+  let rows: unknown[] | undefined;
+  if (Array.isArray(raw)) {
+    rows = raw;
+  } else if (isRecord(raw)) {
+    if (Array.isArray(raw.timeline)) rows = raw.timeline;
+    else if (isRecord(raw.data)) {
+      const inner = raw.data;
+      if (Array.isArray(inner.timeline)) rows = inner.timeline;
+      else if (Array.isArray(inner)) rows = inner;
+    }
+  }
+  if (!rows) {
+    throw invalidResponseError(endpoint, ["Expected a vault timeline list."]);
+  }
+
+  const events: ApiTimelineEvent[] = [];
+  rows.forEach((item, index) => {
+    const parsed = parseApiTimelineEvent(item);
+    if (!parsed.ok) {
+      logger.warn("Dropping invalid timeline event from API response", {
+        endpoint,
+        index,
+        issues: parsed.issues,
+      });
+      return;
+    }
+    events.push(parsed.value);
+  });
+
+  // Defensive: guarantee chronological (oldest-first) order for rendering.
+  events.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+  return events;
 }
 
 export async function apiCreateVault(input: {

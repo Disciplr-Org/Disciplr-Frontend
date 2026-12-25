@@ -3,14 +3,17 @@ import {
   ApiError,
   FALLBACK_ACTIVITY_TYPE,
   apiGetVault,
+  apiGetVaultTimeline,
   apiGetOrgAnalytics,
   apiGetOrgRisk,
   apiListActivity,
   apiListTransactionsPage,
   apiListVaults,
   apiStats,
+  normalizeTimelineEventType,
   parseApiActivity,
   parseApiMilestone,
+  parseApiTimelineEvent,
   parseApiOrgAnalytics,
   parseApiOrgRiskAnalytics,
   parseApiTransactionsPage,
@@ -115,6 +118,93 @@ describe("api.ts runtime validation guards", () => {
     const withFee = parseApiActivity(makeRawActivity({ amount: "0.1234567", fee: "0.0000001" }));
     expect(withFee.ok && withFee.value.amount).toBe("0.1234567");
     expect(withFee.ok && withFee.value.fee).toBe("0.0000001");
+  });
+
+  it("normalizeTimelineEventType buckets known discriminators and unknown strings to 'unknown'", () => {
+    expect(normalizeTimelineEventType("create")).toBe("create");
+    expect(normalizeTimelineEventType("vault.created")).toBe("create");
+    expect(normalizeTimelineEventType("vault.updated")).toBe("update");
+    expect(normalizeTimelineEventType("vault.cancelled")).toBe("cancel");
+    expect(normalizeTimelineEventType("release")).toBe("release");
+    // Unknown-but-well-formed types stay renderable with a neutral label.
+    expect(normalizeTimelineEventType("stake")).toBe("unknown");
+    expect(normalizeTimelineEventType("vault.disputed")).toBe("unknown");
+    // Missing or non-string discriminators are parse issues, not 'unknown'.
+    expect(normalizeTimelineEventType(undefined)).toBeNull();
+    expect(normalizeTimelineEventType("   ")).toBeNull();
+  });
+
+  it("parseApiTimelineEvent accepts transaction rows and audit rows with metadata actors", () => {
+    const txRow = parseApiTimelineEvent({
+      timestamp: "2026-10-02T00:00:00.000Z",
+      data: {
+        type: "validate",
+        tx_hash: "abc123",
+        amount: "250.5",
+        from_account: "GFROM",
+        to_account: "GTO",
+      },
+    });
+    expect(txRow.ok).toBe(true);
+    if (txRow.ok) {
+      expect(txRow.value).toMatchObject({
+        kind: "transaction",
+        eventType: "validate",
+        label: "validate",
+        timestamp: "2026-10-02T00:00:00.000Z",
+        actor: "GFROM",
+        txHash: "abc123",
+        amount: "250.5",
+      });
+      expect(txRow.value.id).toContain("validate@2026-10-02");
+    }
+
+    const auditRow = parseApiTimelineEvent({
+      timestamp: "2026-10-01T00:00:00.000Z",
+      data: {
+        action: "vault.created",
+        actor_user_id: "user-1",
+        creator: "GCREATOR",
+        amount: "1000",
+      },
+    });
+    expect(auditRow.ok).toBe(true);
+    if (auditRow.ok) {
+      expect(auditRow.value.kind).toBe("audit");
+      expect(auditRow.value.label).toBe("create");
+      expect(auditRow.value.actor).toBe("GCREATOR");
+      expect(auditRow.value.txHash).toBeNull();
+    }
+  });
+
+  it("parseApiTimelineEvent accepts unknown event types with a neutral label and drops malformed rows", () => {
+    const unknownType = parseApiTimelineEvent({
+      timestamp: "2026-10-03T00:00:00.000Z",
+      data: { type: "stake", tx_hash: "h" },
+    });
+    expect(unknownType.ok).toBe(true);
+    if (unknownType.ok) expect(unknownType.value.label).toBe("unknown");
+
+    const unknownAction = parseApiTimelineEvent({
+      timestamp: "2026-10-03T00:00:00.000Z",
+      data: { action: "vault.disputed" },
+    });
+    expect(unknownAction.ok).toBe(true);
+    if (unknownAction.ok) expect(unknownAction.value.label).toBe("unknown");
+
+    // Missing / unparsable timestamp (the event's createdAt) is dropped.
+    expect(parseApiTimelineEvent({ data: { type: "create" } }).ok).toBe(false);
+    expect(parseApiTimelineEvent({ timestamp: "not-a-date", data: { type: "create" } }).ok).toBe(false);
+    // No action and no type is unusable.
+    expect(parseApiTimelineEvent({ timestamp: "2026-10-03T00:00:00.000Z", data: {} }).ok).toBe(false);
+    // Non-object payloads are unusable.
+    expect(parseApiTimelineEvent(null).ok).toBe(false);
+    expect(parseApiTimelineEvent("nope").ok).toBe(false);
+    // NaN amounts and non-string hashes are reported, not coerced.
+    expect(parseApiTimelineEvent({
+      timestamp: "2026-10-03T00:00:00.000Z",
+      data: { type: "release", amount: "NaN-ish", tx_hash: 7 },
+    }).ok).toBe(false);
   });
 
   it("parseApiStats validates numeric fields and nullable successRate", () => {
@@ -233,6 +323,66 @@ describe("API readers runtime validation", () => {
     await expect(apiGetVault("vault-1")).rejects.toMatchObject({ status: 502 });
   });
 
+  it("apiGetVaultTimeline drops malformed events (warn carries index + issue codes only), sorts ascending and requests the timeline route", async () => {
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const bodyResponse = (body: unknown) =>
+      ({ ok: true, status: 200, json: async () => body }) as Response;
+    fetchMock.mockResolvedValueOnce(bodyResponse({
+      timeline: [
+        // Valid transaction row (later timestamp: must sort after the audit row).
+        {
+          timestamp: "2026-10-03T00:00:00.000Z",
+          data: { type: "validate", tx_hash: "hash2", from_account: "GFROM" },
+        },
+        // Malformed: no timestamp (missing createdAt) and no discriminator.
+        { data: { amount: "1" } },
+        // Valid audit row (earliest timestamp).
+        {
+          timestamp: "2026-10-01T00:00:00.000Z",
+          data: { action: "vault.created", creator: "GCREATOR" },
+        },
+        // Unknown-but-well-formed type: kept with a neutral label.
+        {
+          timestamp: "2026-10-02T00:00:00.000Z",
+          data: { type: "stake", tx_hash: "hash1" },
+        },
+      ],
+    }));
+
+    const events = await apiGetVaultTimeline("vault-1");
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "https://api.example.test/api/vaults/vault-1/timeline",
+    );
+    expect(events.map((e) => e.label)).toEqual(["create", "unknown", "validate"]);
+    expect(events.map((e) => e.timestamp)).toEqual([
+      "2026-10-01T00:00:00.000Z",
+      "2026-10-02T00:00:00.000Z",
+      "2026-10-03T00:00:00.000Z",
+    ]);
+
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    const warnPayload = warnSpy.mock.calls[0][1] as Record<string, unknown>;
+    expect(warnPayload.index).toBe(1);
+    expect(Array.isArray(warnPayload.issues)).toBe(true);
+    expect((warnPayload.issues as string[]).length).toBeGreaterThan(0);
+    // The warning must not embed the raw event payload.
+    expect(JSON.stringify(warnSpy.mock.calls[0][1])).not.toContain("amount");
+  });
+
+  it("apiGetVaultTimeline rejects a non-list timeline body with ApiError (status 502)", async () => {
+    const bodyResponse = (body: unknown) =>
+      ({ ok: true, status: 200, json: async () => body }) as Response;
+    fetchMock.mockResolvedValueOnce(bodyResponse({ timeline: "oops" }));
+    await expect(apiGetVaultTimeline("vault-1")).rejects.toMatchObject({
+      name: "ApiError",
+      status: 502,
+    });
+
+    fetchMock.mockResolvedValueOnce(bodyResponse({ data: { timeline: [] } }));
+    await expect(apiGetVaultTimeline("vault-1")).resolves.toEqual([]);
+  });
+
   it("parses cursor-paginated transactions and rejects malformed pagination", () => {
     const raw = {
       data: [{
@@ -332,36 +482,36 @@ describe("API readers runtime validation", () => {
       name: "ApiError",
       status: 502,
     });
+  });
 
-    it("reads direct organization analytics responses and applies risk date bounds", async () => {
-      const directResponse = (data: unknown) => ({
-        ok: true,
-        status: 200,
-        json: async () => data,
-      }) as Response;
-      fetchMock
-        .mockResolvedValueOnce(directResponse({
-          orgId: "org-1",
-          analytics: { totalCapital: "1200", successRate: 1, activeVaults: 1, completedVaults: 1, failedVaults: 0 },
-          teamPerformance: [],
-          generatedAt: "2026-12-23T00:00:00.000Z",
-        }))
-        .mockResolvedValueOnce(directResponse({
-          orgId: "org-1",
-          generatedAt: "2026-12-23T00:00:00.000Z",
-          range: { startDate: "2026-12-01T00:00:00.000Z", endDate: "2026-12-23T23:59:59.999Z" },
-          analytics: { totalVaults: 1, activeVaults: 0, resolvedVaults: 1, slashedVaults: 0, slashRate: 0, capitalAtRisk: "0" },
-        }));
+  it("reads direct organization analytics responses and applies risk date bounds", async () => {
+    const directResponse = (data: unknown) => ({
+      ok: true,
+      status: 200,
+      json: async () => data,
+    }) as Response;
+    fetchMock
+      .mockResolvedValueOnce(directResponse({
+        orgId: "org-1",
+        analytics: { totalCapital: "1200", successRate: 1, activeVaults: 1, completedVaults: 1, failedVaults: 0 },
+        teamPerformance: [],
+        generatedAt: "2026-12-23T00:00:00.000Z",
+      }))
+      .mockResolvedValueOnce(directResponse({
+        orgId: "org-1",
+        generatedAt: "2026-12-23T00:00:00.000Z",
+        range: { startDate: "2026-12-01T00:00:00.000Z", endDate: "2026-12-23T23:59:59.999Z" },
+        analytics: { totalVaults: 1, activeVaults: 0, resolvedVaults: 1, slashedVaults: 0, slashRate: 0, capitalAtRisk: "0" },
+      }));
 
-      await expect(apiGetOrgAnalytics("org-1")).resolves.toMatchObject({ orgId: "org-1" });
-      await expect(apiGetOrgRisk("org-1", {
-        from: "2026-12-01T00:00:00.000Z",
-        to: "2026-12-23T23:59:59.999Z",
-      })).resolves.toMatchObject({ orgId: "org-1" });
+    await expect(apiGetOrgAnalytics("org-1")).resolves.toMatchObject({ orgId: "org-1" });
+    await expect(apiGetOrgRisk("org-1", {
+      from: "2026-12-01T00:00:00.000Z",
+      to: "2026-12-23T23:59:59.999Z",
+    })).resolves.toMatchObject({ orgId: "org-1" });
 
-      expect(fetchMock.mock.calls[0][0]).toBe("https://api.example.test/api/organizations/org-1/analytics");
-      expect(String(fetchMock.mock.calls[1][0])).toContain("startDate=2026-12-01T00%3A00%3A00.000Z");
-      expect(String(fetchMock.mock.calls[1][0])).toContain("endDate=2026-12-23T23%3A59%3A59.999Z");
-    });
+    expect(fetchMock.mock.calls[0][0]).toBe("https://api.example.test/api/organizations/org-1/analytics");
+    expect(String(fetchMock.mock.calls[1][0])).toContain("startDate=2026-12-01T00%3A00%3A00.000Z");
+    expect(String(fetchMock.mock.calls[1][0])).toContain("endDate=2026-12-23T23%3A59%3A59.999Z");
   });
 });

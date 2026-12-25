@@ -1,5 +1,6 @@
 import { test, expect, connectDemoAccount, DEMO_ADDRESS } from './fixtures/test';
 import {
+  type ApiTimelineItem,
   type ApiVault,
   SUCCESS_DESTINATION,
   FAILURE_DESTINATION,
@@ -56,8 +57,8 @@ test.describe('Disciplr End-to-End Journeys', () => {
 
     await page.getByLabel(/vault name/i).fill('Project Delivery Vault');
 
-    // Fill in Amount
-    await page.getByLabel(/amount \(usdc\)/i).fill('1000');
+    // Fill in Amount (milestone rows also carry amount labels: scope to the first).
+    await page.getByLabel(/amount \(usdc\)/i).first().fill('1000');
 
     // Choose 30 days preset deadline
     await page.getByRole('button', { name: '30 days' }).click();
@@ -179,6 +180,10 @@ test.describe('Disciplr End-to-End Journeys', () => {
     // Status is now Completed
     await expect(page.getByLabel('Completed').first()).toBeVisible();
 
+    // Demo mode cannot read the server timeline: the card falls back to the
+    // derived lifecycle stages with a small "Derived" hint (#1780).
+    await expect(page.getByText('Derived from vault status')).toBeVisible();
+
     // Navigate to Transactions page
     await page.getByRole('link', { name: /transactions/i }).first().click();
     await expect(page).toHaveURL(/\/transactions/);
@@ -282,6 +287,151 @@ test.describe('Disciplr End-to-End Journeys', () => {
     await expect(
       page.getByRole('link', { name: /← Back to Vaults/i }),
     ).toBeVisible();
+  });
+
+  test('Journey 6: Deep-linked vault renders the server timeline events, drops malformed rows and collapses the tail behind Show all', async ({
+    page,
+    fakeApi,
+  }) => {
+    const vaultId = 'journey6-timeline-vault';
+    fakeApi.seedVault({
+      id: vaultId,
+      name: 'Server Timeline Vault',
+      creator: DEMO_ADDRESS,
+      verifier: DEMO_ADDRESS,
+      amount: '1200',
+      status: 'active',
+      startDate: '2026-10-01T00:00:00.000Z',
+      endDate: '2026-12-31T00:00:00.000Z',
+      successDestination: SUCCESS_DESTINATION,
+      failureDestination: FAILURE_DESTINATION,
+      createdAt: '2026-10-01T00:00:00.000Z',
+      updatedAt: '2026-10-01T00:00:00.000Z',
+      milestones: [
+        {
+          id: 'm-j6-1',
+          title: 'Timeline Milestone',
+          amount: '1200',
+          dueDate: '2026-12-01T00:00:00.000Z',
+          status: 'pending',
+        },
+      ],
+      activity: [],
+    });
+
+    const TX_HASH =
+      'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+    const timeline: ApiTimelineItem[] = [
+      // Authoritative events, intentionally out of chronological order.
+      {
+        timestamp: '2026-10-04T09:00:00.000Z',
+        data: { type: 'release', tx_hash: TX_HASH, from_account: DEMO_ADDRESS },
+      },
+      {
+        timestamp: '2026-10-01T08:00:00.000Z',
+        data: { action: 'vault.created', creator: DEMO_ADDRESS, actor_user_id: 'user-1' },
+      },
+      {
+        timestamp: '2026-10-02T10:30:00.000Z',
+        data: { type: 'validate', tx_hash: TX_HASH, verifier: VERIFIER_ADDRESS },
+      },
+      // Unknown backend type: rendered with a neutral label, never crashes.
+      {
+        timestamp: '2026-10-05T09:00:00.000Z',
+        data: { type: 'stake', tx_hash: TX_HASH },
+      },
+      // Malformed row (missing timestamp): dropped client-side.
+      { data: { type: 'redirect', amount: '10' } },
+    ];
+    // Additional valid events push the list past the collapse limit.
+    for (let i = 0; i < 10; i++) {
+      timeline.push({
+        timestamp: new Date(Date.UTC(2026, 9, 6 + i, 9)).toISOString(),
+        data: { type: 'validate', tx_hash: TX_HASH, from_account: DEMO_ADDRESS },
+      });
+    }
+    fakeApi.seedTimeline(vaultId, timeline);
+
+    // Deep link without a wallet: the timeline read does not depend on the wallet.
+    await page.goto(`/vaults/${vaultId}`);
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Server Timeline Vault' }),
+    ).toBeVisible();
+
+    const eventList = page.locator('ol.vault-timeline__events');
+    await expect(eventList).toBeVisible();
+
+    // Chronological order (audit creation first, then validation, then release).
+    const items = eventList.locator('li');
+    await expect(items).toHaveCount(10);
+    await expect(items.nth(0)).toContainText('Vault Created');
+    await expect(items.nth(1)).toContainText('Milestone Validated');
+    await expect(items.nth(2)).toContainText('Funds Released');
+
+    // Every rendered item carries a machine-readable timestamp.
+    await expect(eventList.locator('time[datetime]').first()).toHaveAttribute(
+      'datetime',
+      '2026-10-01T08:00:00.000Z',
+    );
+
+    // Transaction rows link to the explorer (wallet-less network → testnet).
+    const txLink = page.getByRole('link', { name: 'View transaction' }).first();
+    await expect(txLink).toHaveAttribute(
+      'href',
+      `https://stellar.expert/explorer/testnet/tx/${TX_HASH}`,
+    );
+
+    // The malformed row was dropped and the tail is collapsed behind Show all.
+    await expect(page.getByText('Funds Redirected')).toHaveCount(0);
+    const showAll = page.getByRole('button', { name: /Show all \(/i });
+    await expect(showAll).toBeVisible();
+    await showAll.click();
+
+    await expect(items).toHaveCount(14);
+    await expect(items.nth(3)).toContainText('Vault Event');
+  });
+
+  test('Journey 7: Timeline endpoint failure never blocks the vault detail view', async ({
+    page,
+    fakeApi,
+  }) => {
+    const vaultId = 'journey7-timeline-outage';
+    fakeApi.seedVault({
+      id: vaultId,
+      name: 'Timeline Outage Vault',
+      creator: DEMO_ADDRESS,
+      verifier: DEMO_ADDRESS,
+      amount: '700',
+      status: 'active',
+      startDate: '2026-10-01T00:00:00.000Z',
+      endDate: '2026-12-31T00:00:00.000Z',
+      successDestination: SUCCESS_DESTINATION,
+      failureDestination: FAILURE_DESTINATION,
+      createdAt: '2026-10-01T00:00:00.000Z',
+      updatedAt: '2026-10-01T00:00:00.000Z',
+      milestones: [
+        {
+          id: 'm-j7-1',
+          title: 'Outage Milestone',
+          amount: '700',
+          dueDate: '2026-12-01T00:00:00.000Z',
+          status: 'pending',
+        },
+      ],
+      activity: [],
+    });
+
+    fakeApi.failNext(500, { path: '/timeline' });
+
+    await page.goto(`/vaults/${vaultId}`);
+
+    // The vault still renders in full, with the derived timeline fallback.
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Timeline Outage Vault' }),
+    ).toBeVisible();
+    await expect(page.getByText('Derived from vault status')).toBeVisible();
+    await expect(page.getByText('Milestones')).toBeVisible();
+    await expect(page.locator('ol.vault-timeline__events')).toHaveCount(0);
   });
 
   test('Freighter: extension messaging stubbed to show the "Freighter not installed" path', async ({

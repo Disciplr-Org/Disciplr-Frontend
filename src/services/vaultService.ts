@@ -31,6 +31,7 @@ import {
   apiListVaults,
   apiListVaultsPage,
   apiGetVault,
+  apiGetVaultTimeline,
   apiCreateVault,
   apiValidateNextMilestone,
   apiCancelVault,
@@ -47,6 +48,7 @@ import {
   normalizeStatusValues,
   type ApiMilestoneApprovalStatus,
   type ApiStats,
+  type ApiTimelineEvent,
   type ApproveMilestoneInput,
   type ApproveMilestoneResult,
   type ApiTransactionsPage,
@@ -76,6 +78,37 @@ export function invalidateVaultCaches(id?: string): void {
   invalidate("activity");
   invalidate("stats");
   invalidate(id === undefined ? "vault:" : `vault:${id}`);
+  invalidate(id === undefined ? TIMELINE_CACHE_PREFIX : `${TIMELINE_CACHE_PREFIX}${id}`);
+}
+
+/** Cache prefix for per-vault API timelines; starts with "vault:" so a broad
+ * invalidation (`invalidate("vault:")`) also drops timeline entries. */
+export const TIMELINE_CACHE_PREFIX = "vault:timeline:";
+
+/** Cache key of one vault's API timeline. */
+export function vaultTimelineCacheKey(id: string): string {
+  return `${TIMELINE_CACHE_PREFIX}${id}`;
+}
+
+/**
+ * Authoritative vault event timeline (`GET /vaults/:id/timeline`), cached and
+ * invalidated by `invalidateVaultCaches`. Returns null whenever the API is
+ * disabled, demo mode is active, the id is a demo/hostile id, or the read is
+ * not possible — callers fall back to locally derived lifecycle stages and
+ * must never block the detail view on this read.
+ */
+export async function getVaultTimeline(
+  id: string,
+  options?: CacheOptions,
+): Promise<ApiTimelineEvent[] | null> {
+  if (!isValidVaultRouteId(id)) return null;
+  if (isDemoId(id) || isDemoModeActive()) return null;
+  if (!isApiEnabled()) return null;
+  return cached(
+    vaultTimelineCacheKey(id),
+    () => apiGetVaultTimeline(id),
+    options,
+  );
 }
 
 export const PENDING_VALIDATIONS_CACHE_KEY = "validations:pending";
@@ -170,6 +203,7 @@ export { CreateIntegrityError, type IntegrityMismatches, type IntegrityDiff } fr
 
 // ── Re-export canonical types for consumers that need them ────────────────────
 export type { Vault, VaultTransaction };
+export type { ApiTimelineEvent, ApiTimelineEventLabel } from "./api";
 
 
 // ── Rich transaction record for the all-vaults explorer page ─────────────────
