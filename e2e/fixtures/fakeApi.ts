@@ -88,6 +88,14 @@ export function createDefaultSeedVault(): ApiVault {
   };
 }
 
+export interface ApiOrgMember {
+  userId: string;
+  email?: string;
+  name?: string;
+  role: 'owner' | 'admin' | 'member';
+  walletAddress?: string;
+}
+
 export interface FailNextOptions {
   /** Optional path substring or RegExp (matched against the path without `/api`). */
   path?: string | RegExp;
@@ -126,6 +134,7 @@ export class FakeApi {
   private bulkCallCount = 0;
   /** Idempotency key → previously returned vault id (for replay). */
   private idempotencyCache: Map<string, string> = new Map();
+  private orgMembers: ApiOrgMember[] = [];
 
   constructor(initialVaults: ApiVault[] = [createDefaultSeedVault()]) {
     this.reset(initialVaults);
@@ -159,6 +168,17 @@ export class FakeApi {
     ];
     this.approvals.clear();
     this.idempotencyCache.clear();
+    this.orgMembers = [
+      {
+        userId: 'user-owner',
+        email: 'owner@disciplr.test',
+        name: 'Org Owner',
+        role: 'owner',
+        walletAddress: DEMO_ADDRESS,
+      },
+      { userId: 'user-admin', email: 'admin@disciplr.test', name: 'Org Admin', role: 'admin' },
+      { userId: 'user-member', email: 'member@disciplr.test', name: 'Org Member', role: 'member' },
+    ];
     this.nextVaultIndex = 1;
     this.failureQueue = [];
     this.responseDelayMs = 0;
@@ -895,6 +915,139 @@ export class FakeApi {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ data: results }),
+      });
+    }
+
+    // Organization vaults (GET /organizations/:orgId/vaults)
+    const orgVaultsMatch = path.match(/^\/organizations\/([^/]+)\/vaults\/?$/);
+    if (method === 'GET' && orgVaultsMatch) {
+      const urlObj = new URL(request.url());
+      const statusFilter = urlObj.searchParams.get('status');
+      const page = Math.max(1, Number(urlObj.searchParams.get('page') ?? '1') || 1);
+      const pageSize = Math.max(1, Number(urlObj.searchParams.get('pageSize') ?? '9') || 9);
+      let rows = Array.from(this.vaults.values()).filter(
+        (v) => !statusFilter || v.status === statusFilter,
+      );
+      const total = rows.length;
+      rows = rows.slice((page - 1) * pageSize, page * pageSize);
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: rows, pagination: { total } }),
+      });
+    }
+
+    // Organization invitations (POST /organizations/:orgId/invitations)
+    const orgInviteMatch = path.match(/^\/organizations\/([^/]+)\/invitations\/?$/);
+    if (method === 'POST' && orgInviteMatch) {
+      const body = request.postDataJSON() as { email?: string; role?: string };
+      if (!body?.email || !body.email.includes('@')) {
+        return route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'A valid email address is required.' }),
+        });
+      }
+      return route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: { email: body.email, role: body.role ?? 'member' } }),
+      });
+    }
+
+    // Member role update (PATCH /organizations/:orgId/members/:userId/role)
+    const orgRoleMatch = path.match(/^\/organizations\/([^/]+)\/members\/([^/]+)\/role\/?$/);
+    if (method === 'PATCH' && orgRoleMatch) {
+      const userId = decodeURIComponent(orgRoleMatch[2]);
+      const member = this.orgMembers.find((m) => m.userId === userId);
+      if (!member) {
+        return route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Member not found.' }),
+        });
+      }
+      const body = request.postDataJSON() as { role?: string };
+      const nextRole = body?.role;
+      if (!nextRole || !['owner', 'admin', 'member'].includes(nextRole)) {
+        return route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Invalid role.' }),
+        });
+      }
+      const ownerCount = this.orgMembers.filter((m) => m.role === 'owner').length;
+      if (member.role === 'owner' && nextRole !== 'owner' && ownerCount <= 1) {
+        return route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Cannot demote the last owner.' }),
+        });
+      }
+      member.role = nextRole as ApiOrgMember['role'];
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: member }),
+      });
+    }
+
+    // Member list/add (GET/POST /organizations/:orgId/members)
+    const orgMembersMatch = path.match(/^\/organizations\/([^/]+)\/members\/?$/);
+    if (method === 'GET' && orgMembersMatch) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: this.orgMembers }),
+      });
+    }
+    if (method === 'POST' && orgMembersMatch) {
+      const body = request.postDataJSON() as { email?: string; role?: string };
+      if (!body?.email || !body.email.includes('@')) {
+        return route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'A valid email address is required.' }),
+        });
+      }
+      const member: ApiOrgMember = {
+        userId: `user-${Date.now()}`,
+        email: body.email,
+        role: body.role === 'admin' ? 'admin' : body.role === 'owner' ? 'owner' : 'member',
+      };
+      this.orgMembers.push(member);
+      return route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: member }),
+      });
+    }
+
+    // Member removal (DELETE /organizations/:orgId/members/:userId)
+    const orgDeleteMatch = path.match(/^\/organizations\/([^/]+)\/members\/([^/]+)\/?$/);
+    if (method === 'DELETE' && orgDeleteMatch) {
+      const userId = decodeURIComponent(orgDeleteMatch[2]);
+      const member = this.orgMembers.find((m) => m.userId === userId);
+      if (!member) {
+        return route.fulfill({
+          status: 404,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Member not found.' }),
+        });
+      }
+      const ownerCount = this.orgMembers.filter((m) => m.role === 'owner').length;
+      if (member.role === 'owner' && ownerCount <= 1) {
+        return route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Cannot remove the last owner.' }),
+        });
+      }
+      this.orgMembers = this.orgMembers.filter((m) => m.userId !== userId);
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: { removed: true } }),
       });
     }
 

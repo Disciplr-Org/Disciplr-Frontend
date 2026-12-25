@@ -8,6 +8,7 @@ import { logger } from '../../utils/logger';
 import { useCopyToClipboard } from '../../hooks/useCopyToClipboard';
 import FocusTrap from 'focus-trap-react';
 import { useT } from '../../i18n';
+import { OrgSwitcher } from './OrgSwitcher';
 
 interface WalletDropdownProps {
     onClose: () => void;
@@ -209,7 +210,8 @@ export function WalletDropdown({ onClose, onSwitch }: WalletDropdownProps) {
                 returnFocusOnDeactivate: false,
             }}
         >
-            <div className="wallet-dropdown-menu" role="menu" aria-label={t('wallet.dropdown.ariaLabel')} ref={dropdownRef}>
+            <div className="wallet-dropdown-menu" ref={dropdownRef}>
+                <div role="menu" aria-label={t('wallet.dropdown.ariaLabel')}>
                 <div className="wallet-dropdown-header">
                     <div className="wallet-dropdown-address-container">
                         <span className="wallet-dropdown-address">{truncateMiddle(address, 6, 4)}</span>
@@ -250,6 +252,8 @@ export function WalletDropdown({ onClose, onSwitch }: WalletDropdownProps) {
                         </div>
                     )}
                 </div>
+                </div>
+                <OrgSwitcher address={address} />
             </div>
         </FocusTrap>
     );

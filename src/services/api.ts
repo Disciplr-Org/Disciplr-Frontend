@@ -761,7 +761,7 @@ export async function apiDownloadExport(jobId: string, signal?: AbortSignal): Pr
 
 export function apiRequest<T>(
   path: string,
-  init?: RequestInit & { timeoutMs?: number },
+  init?: RequestInit & { timeoutMs?: number; responseMode?: "data" | "body" },
 ): Promise<T> {
   return request<T>(path, init);
 }

@@ -33,6 +33,8 @@ const Webhooks = lazy(() => import('./pages/Webhooks'))
 const ApiKeys = lazy(() => import('./pages/ApiKeys'))
 const VaultTransactions = lazy(() => import('./pages/VaultTransactions'))
 const HelpArticle = lazy(() => import('./pages/HelpArticle'))
+const OrgVaults = lazy(() => import('./pages/OrgVaults'))
+const OrgMembers = lazy(() => import('./pages/OrgMembers'))
 
 // Test-only: throws during render so the visual suite can snapshot the ErrorBoundary.
 function VisualCrash(): never {
@@ -92,6 +94,8 @@ const PROTECTED_PATHS = [
   '/settings/webhooks',
   '/settings/api-keys',
   '/organizations/:orgId/analytics',
+  '/orgs/:orgId/vaults',
+  '/orgs/:orgId/members',
 ] as const
 
 // Wrap a route's page element in a per-route ErrorBoundary so that an
@@ -184,6 +188,30 @@ export default function App() {
                           <Analytics />
                         </ProtectedRoute>
                       </LazyRoute>
+                    </RouteErrorBoundary>
+                  }
+                />
+                <Route
+                  path="/orgs/:orgId/vaults"
+                  element={
+                    <RouteErrorBoundary>
+                      <ProtectedRoute routeKey="/orgs/:orgId/vaults">
+                        <LazyRoute>
+                          <OrgVaults />
+                        </LazyRoute>
+                      </ProtectedRoute>
+                    </RouteErrorBoundary>
+                  }
+                />
+                <Route
+                  path="/orgs/:orgId/members"
+                  element={
+                    <RouteErrorBoundary>
+                      <ProtectedRoute routeKey="/orgs/:orgId/members">
+                        <LazyRoute>
+                          <OrgMembers />
+                        </LazyRoute>
+                      </ProtectedRoute>
                     </RouteErrorBoundary>
                   }
                 />
