@@ -24,10 +24,40 @@ export type Transaction = {
   memo?: string | null;
 };
 
+// CSV headers remain English and stable so exported files stay machine-readable across locales.
+/** Vault row shape consumed by the vaults CSV export. */
+export type VaultCsvRow = {
+  id: string;
+  name: string;
+  status: string;
+  amount: number | string;
+  rawAmount?: string;
+  currency: string;
+  deadline: Date | string;
+  creatorAddress: string;
+  verifierAddress?: string | null;
+  successAddress: string;
+  failureAddress: string;
+  milestones: Array<{ status: string }>;
+};
+
 const TASK_HEADERS: string[] = ['ID', 'Status', 'Vault Name', 'Owner', 'Amount', 'Deadline', 'Milestone', 'Notes'];
 const TX_HEADERS: string[] = ['ID', 'Type', 'Vault', 'Amount (USDC)', 'Fee (USDC)', 'Status', 'Timestamp', 'Hash', 'Block', 'From', 'To', 'Memo'];
 const TX_EXPLORER_HEADER = 'Explorer URL';
 const ANALYTICS_HEADERS: string[] = ['Period', 'Success %', 'Failed %', 'Capital (USDC)', 'Milestones'];
+const VAULT_HEADERS: string[] = [
+  'ID',
+  'Name',
+  'Status',
+  'Amount',
+  'Currency',
+  'Deadline',
+  'Creator',
+  'Verifier',
+  'Success Destination',
+  'Failure Destination',
+  'Milestones',
+];
 
 /** Number of decimal places used for transaction amount/fee cells. */
 export const TRANSACTION_AMOUNT_DECIMALS = 7;
@@ -212,14 +242,55 @@ export function exportTransactionsCsv(
   return csv;
 }
 
+function vaultToRow(vault: VaultCsvRow): string {
+  const validatedCount = vault.milestones.filter((m) => m.status === 'validated').length;
+  const deadlineCell =
+    vault.deadline instanceof Date ? vault.deadline.toISOString() : String(vault.deadline);
+  const cells: string[] = [
+    vault.id,
+    vault.name,
+    vault.status,
+    formatTransactionAmount(vault.rawAmount ?? vault.amount),
+    vault.currency,
+    deadlineCell,
+    vault.creatorAddress,
+    vault.verifierAddress ?? '',
+    vault.successAddress,
+    vault.failureAddress,
+    `${validatedCount}/${vault.milestones.length}`,
+  ];
+  return cells.map(escapeCell).join(',');
+}
+
+/**
+ * Builds the download filename for a vaults explorer export:
+ * `vaults-<scope>[-<status>]-<YYYYMMDD>.csv`.
+ */
+export function buildVaultsFilename(
+  scope: string,
+  status?: string,
+  date: Date = new Date(),
+): string {
+  const scopeSeg = sanitizeFilenameSegment(scope) || 'all';
+  const statusSeg = status && status !== 'all' ? `-${sanitizeFilenameSegment(status)}` : '';
+  return `vaults-${scopeSeg}${statusSeg}-${formatDateStamp(date)}.csv`;
+}
+
 export function toCsv(tasks: ValidationTask[]): string;
 export function toCsv(txs: Transaction[], type: 'transactions'): string;
 export function toCsv(rows: AnalyticsRow[], type: 'analytics'): string;
+export function toCsv(vaults: VaultCsvRow[], type: 'vaults'): string;
 export function toCsv(
-  data: ValidationTask[] | Transaction[] | AnalyticsRow[],
-  type?: 'transactions' | 'analytics',
+  data: ValidationTask[] | Transaction[] | AnalyticsRow[] | VaultCsvRow[],
+  type?: 'transactions' | 'analytics' | 'vaults',
 ): string {
-  if (type === 'analytics') {
+  if (type === 'vaults') {
+    const headerRow = VAULT_HEADERS.join(',');
+    const vaultsIn = data as VaultCsvRow[];
+    if (vaultsIn.length === 0) return headerRow;
+    const rows = vaultsIn.map((v) => vaultToRow(v));
+    return [headerRow, ...rows].join('\r\n');
+  } else if (type === 'analytics') {
     const headerRow = ANALYTICS_HEADERS.join(',');
     const rowsIn = data as AnalyticsRow[];
     if (rowsIn.length === 0) return headerRow;

@@ -14,7 +14,8 @@ import { getVault, getTransactions } from "../services/vaultService";
 import { isValidVaultRouteId } from "../utils/vaultState";
 import { getExplorerTxUrl } from "../utils/explorer";
 import { truncateMiddle } from "../utils/truncate";
-import { formatUsdc } from "../utils/format";
+import { formatDateTime, formatUsdc } from "../utils/format";
+import { useT } from "../i18n";
 import { computeTxTotals } from "../utils/txTotals";
 import { paginate } from "../utils/paginate";
 import {
@@ -32,23 +33,14 @@ import { exportTransactionsCsv, buildVaultTransactionsFilename } from "../utils/
 import type { Vault, VaultTransaction } from "../types/vault";
 import { InvalidIdView, NotFoundView } from "../components/vault/VaultStateViews";
 
-const TX_LABELS: Record<string, string> = {
-  create: "Vault Created",
-  validate: "Milestone Validated",
-  release: "Funds Released",
-  redirect: "Funds Redirected",
-  unknown: "Unknown Transaction",
+const TX_TYPE_KEYS: Record<string, "tx.type.create" | "tx.type.validate" | "tx.type.release" | "tx.type.redirect" | "tx.type.cancel" | "tx.type.unknown"> = {
+  create: "tx.type.create",
+  validate: "tx.type.validate",
+  release: "tx.type.release",
+  redirect: "tx.type.redirect",
+  cancel: "tx.type.cancel",
+  unknown: "tx.type.unknown",
 };
-
-function fmtDateTime(iso: string): string {
-  return new Date(iso).toLocaleString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
 
 /** Parse the `?page=` search param into a positive integer (default 1). */
 function parsePageParam(value: string | null): number {
@@ -67,6 +59,7 @@ function parseSortDir(value: string | null): TransactionSortDir {
 }
 
 export default function VaultTransactions() {
+  const t = useT();
   const { id } = useParams<{ id: string }>();
   const { network } = useWallet();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -113,7 +106,7 @@ export default function VaultTransactions() {
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Failed to load transactions.");
+        setError(err instanceof Error ? err.message : t("transactions.vault.loadError"));
         setLoading(false);
       });
 
@@ -199,7 +192,7 @@ export default function VaultTransactions() {
       explorerUrl: (hash: string) => getExplorerTxUrl(hash, network) ?? "",
     });
     setExportStatus(
-      `Exported ${sortedTransactions.length} ${sortedTransactions.length === 1 ? "transaction" : "transactions"}`,
+      t("transactions.exportSuccess", { count: sortedTransactions.length }),
     );
   }, [sortedTransactions, vault?.id, vault?.name, id, network]);
 
@@ -224,10 +217,10 @@ export default function VaultTransactions() {
     <div style={{ maxWidth: "var(--container-detail, 1024px)", margin: "0 auto", padding: "1.5rem 1rem 3rem" }}>
       <Breadcrumb
         segments={[
-          { label: "Dashboard", to: "/dashboard" },
-          { label: "Vaults", to: "/vaults" },
+          { label: t("transactions.vault.breadcrumbDashboard"), to: "/dashboard" },
+          { label: t("transactions.vault.breadcrumbVaults"), to: "/vaults" },
           { label: vault.name, to: `/vaults/${vault.id}` },
-          { label: "Transactions" },
+          { label: t("transactions.title") },
         ]}
       />
 
@@ -241,7 +234,7 @@ export default function VaultTransactions() {
           fontSize: 13,
         }}
       >
-        ← Back to Vault
+        {t("transactions.vault.backToVault")}
       </Link>
 
       <div
@@ -264,10 +257,10 @@ export default function VaultTransactions() {
         >
           <div>
             <Text role="title" as="h1" style={{ margin: 0, marginBottom: "0.25rem" }}>
-              {vault.name} Transactions
+              {t("transactions.vault.title", { name: vault.name })}
             </Text>
             <Text role="caption" as="p" style={{ margin: 0, color: "var(--muted)" }}>
-              On-chain transaction activity for this vault
+              {t("transactions.vault.subtitle")}
             </Text>
           </div>
 
@@ -278,10 +271,10 @@ export default function VaultTransactions() {
               disabled={sortedTransactions.length === 0}
               title={
                 sortedTransactions.length === 0
-                  ? "No transactions to export"
-                  : "Export all filtered transactions as CSV"
+                  ? t("transactions.vault.exportDisabledTitle")
+                  : t("transactions.vault.exportTitle")
               }
-              aria-label="Export CSV"
+              aria-label={t("transactions.exportCsv")}
               style={{
                 background: "transparent",
                 border: "1px solid var(--border)",
@@ -294,11 +287,11 @@ export default function VaultTransactions() {
                 fontWeight: 600,
               }}
             >
-              Export CSV
+              {t("transactions.exportCsv")}
             </button>
             {sortedTransactions.length === 0 && (
               <Text role="caption" as="span" style={{ color: "var(--muted)", fontSize: 12 }}>
-                No transactions to export
+                {t("transactions.vault.exportDisabledTitle")}
               </Text>
             )}
           </div>
@@ -325,7 +318,7 @@ export default function VaultTransactions() {
 
       {totals.count > 0 && (
         <dl
-          aria-label="Transaction totals"
+          aria-label={t("transactions.vault.totalsAria")}
           style={{
             display: "flex",
             flexWrap: "wrap",
@@ -338,17 +331,17 @@ export default function VaultTransactions() {
           }}
         >
           <div>
-            <dt style={{ color: "var(--muted)", fontSize: 12 }}>Transactions</dt>
+            <dt style={{ color: "var(--muted)", fontSize: 12 }}>{t("transactions.vault.countLabel")}</dt>
             <dd style={{ margin: 0, fontWeight: 600 }}>
-              {totals.count} {totals.count === 1 ? "transaction" : "transactions"}
+              {t("transactions.vault.countValue", { count: totals.count })}
             </dd>
           </div>
           <div>
-            <dt style={{ color: "var(--muted)", fontSize: 12 }}>Total amount</dt>
+            <dt style={{ color: "var(--muted)", fontSize: 12 }}>{t("transactions.vault.totalAmount")}</dt>
             <dd style={{ margin: 0, fontWeight: 600 }}>{formatUsdc(totals.totalAmount)} USDC</dd>
           </div>
           <div>
-            <dt style={{ color: "var(--muted)", fontSize: 12 }}>Total fees</dt>
+            <dt style={{ color: "var(--muted)", fontSize: 12 }}>{t("transactions.vault.totalFees")}</dt>
             <dd style={{ margin: 0, fontWeight: 600 }}>{formatUsdc(totals.totalFees)} USDC</dd>
           </div>
         </dl>
@@ -366,8 +359,8 @@ export default function VaultTransactions() {
         >
           <Text role="body" as="p" style={{ color: "var(--muted)", margin: 0 }}>
             {transactions.length === 0
-              ? "No transactions found for this vault."
-              : "No transactions match these filters."}
+              ? t("transactions.vault.emptyVault")
+              : t("transactions.vault.emptyFiltered")}
           </Text>
         </div>
       ) : (
@@ -387,8 +380,8 @@ export default function VaultTransactions() {
                 <tr style={{ textAlign: "left", color: "var(--muted)", fontSize: 13 }}>
                   <SortableHeader
                     columnKey="type"
-                    label="Event"
-                    announcementLabel="event"
+                    label={t("transactions.columns.event")}
+                    announcementLabel={t("transactions.columns.eventAnnouncement")}
                     activeKey={sortKey}
                     dir={sortDir}
                     defaultDir="asc"
@@ -396,8 +389,8 @@ export default function VaultTransactions() {
                   />
                   <SortableHeader
                     columnKey="timestamp"
-                    label="When"
-                    announcementLabel="when"
+                    label={t("transactions.columns.when")}
+                    announcementLabel={t("transactions.columns.whenAnnouncement")}
                     activeKey={sortKey}
                     dir={sortDir}
                     defaultDir="desc"
@@ -405,15 +398,15 @@ export default function VaultTransactions() {
                   />
                   <SortableHeader
                     columnKey="amount"
-                    label="Amount"
-                    announcementLabel="amount"
+                    label={t("transactions.columns.amount")}
+                    announcementLabel={t("transactions.columns.amountAnnouncement")}
                     activeKey={sortKey}
                     dir={sortDir}
                     defaultDir="asc"
                     align="right"
                     onSort={handleSort}
                   />
-                  <th scope="col" style={{ padding: 8 }}>Hash</th>
+                  <th scope="col" style={{ padding: 8 }}>{t("transactions.columns.hash")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -424,10 +417,10 @@ export default function VaultTransactions() {
                     style={{ borderTop: "1px solid var(--border)" }}
                   >
                     <td style={{ padding: 8, fontWeight: 600 }}>
-                      {TX_LABELS[tx.type] ?? tx.type}
+                      {TX_TYPE_KEYS[tx.type] ? t(TX_TYPE_KEYS[tx.type]) : tx.type}
                     </td>
                     <td style={{ padding: 8, color: "var(--muted)", whiteSpace: "nowrap" }}>
-                      {fmtDateTime(tx.timestamp)}
+                      {formatDateTime(tx.timestamp)}
                     </td>
                     <td style={{ padding: 8, textAlign: "right", fontWeight: 600, whiteSpace: "nowrap" }}>
                       {tx.amount != null
@@ -448,8 +441,8 @@ export default function VaultTransactions() {
                           onClick={() => {
                             navigator.clipboard.writeText(tx.hash).catch(() => {});
                           }}
-                          title="Copy hash"
-                          aria-label="Copy hash"
+                          title={t("transactions.vault.copyHash")}
+                          aria-label={t("transactions.vault.copyHash")}
                           style={{
                             background: "none",
                             border: "none",
@@ -469,7 +462,7 @@ export default function VaultTransactions() {
                               href={txUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              aria-label="View transaction in explorer"
+                              aria-label={t("transactions.vault.viewInExplorer")}
                               style={{ color: "var(--accent)", fontSize: 11 }}
                             >
                               ↗
@@ -498,7 +491,7 @@ export default function VaultTransactions() {
               <Pagination
                 pagination={pagination}
                 onPageChange={goToPage}
-                ariaLabel="Vault transaction pagination"
+                ariaLabel={t("transactions.vault.paginationAria")}
               />
             )}
             <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
@@ -506,7 +499,7 @@ export default function VaultTransactions() {
                 htmlFor={pageSizeSelectId}
                 style={{ color: "var(--muted)", fontSize: 13 }}
               >
-                Page size
+                {t("transactions.filters.pageSize")}
               </label>
               <select
                 id={pageSizeSelectId}
@@ -523,7 +516,7 @@ export default function VaultTransactions() {
               >
                 {VAULT_TRANSACTIONS_PAGE_SIZE_OPTIONS.map((size) => (
                   <option key={size} value={size}>
-                    {size} per page
+                    {t("transactions.filters.perPage", { size })}
                   </option>
                 ))}
               </select>
