@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Text } from "../components/Text";
 import { SafeLink } from "../components/SafeLink";
 import { Pagination } from "../components/Pagination";
+import { useT } from "../i18n";
 import {
   SortableHeader,
   SortLiveRegion,
@@ -63,13 +64,19 @@ function getTransactionFilterField(message: string | null): TransactionFilterFie
   return "type";
 }
 
-const LABEL: Record<VaultActivityRecord["type"], string> = {
-  create: "Vault created",
-  validate: "Milestone validated",
-  release: "Funds released",
-  redirect: "Funds redirected",
-  cancel: "Vault cancelled",
-  unknown: "Unknown activity",
+const TYPE_KEYS: Record<VaultActivityRecord["type"], `tx.type.${VaultActivityRecord["type"]}`> = {
+  create: "tx.type.create",
+  validate: "tx.type.validate",
+  release: "tx.type.release",
+  redirect: "tx.type.redirect",
+  cancel: "tx.type.cancel",
+  unknown: "tx.type.unknown",
+};
+
+const STATUS_KEYS: Record<string, "tx.status.confirmed" | "tx.status.pending" | "tx.status.failed"> = {
+  confirmed: "tx.status.confirmed",
+  pending: "tx.status.pending",
+  failed: "tx.status.failed",
 };
 
 function TxHashCell({ hash, network }: { hash: string | undefined | null; network: NetworkName }) {
@@ -83,6 +90,7 @@ function TxHashCell({ hash, network }: { hash: string | undefined | null; networ
 }
 
 export default function Transactions() {
+  const t = useT();
   const { network, isDemo } = useWallet();
   const apiMode = isApiEnabled() && !isDemo;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -130,7 +138,7 @@ export default function Transactions() {
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          setFixtureError(error instanceof Error ? error.message : "Could not load activity.");
+          setFixtureError(error instanceof Error ? error.message : t("transactions.loadError"));
         }
       });
 
@@ -281,18 +289,18 @@ export default function Transactions() {
         truncated = hasMore && exportRows.length >= TRANSACTION_EXPORT_CAP;
       }
       if (exportRows.length === 0) {
-        setExportMessage("No transactions to export.");
+        setExportMessage(t("transactions.exportEmpty"));
         return;
       }
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       exportTransactionsCsv(exportRows, `transactions-${stamp}.csv`);
       setExportMessage(
         truncated
-          ? `Exported ${exportRows.length} transactions. The export was truncated at ${TRANSACTION_EXPORT_CAP} rows.`
-          : `Exported ${exportRows.length} transactions.`,
+          ? t("transactions.exportTruncated", { count: exportRows.length, cap: TRANSACTION_EXPORT_CAP })
+          : t("transactions.exportSuccess", { count: exportRows.length }),
       );
     } catch (exportError: unknown) {
-      setExportMessage(exportError instanceof Error ? exportError.message : "Could not export transactions.");
+      setExportMessage(exportError instanceof Error ? exportError.message : t("transactions.exportError"));
     } finally {
       setExporting(false);
     }
@@ -300,31 +308,31 @@ export default function Transactions() {
 
   return (
     <div style={{ maxWidth: 1200, margin: "0 auto", padding: "var(--spacing-4)" }}>
-      <Text role="title" as="h1">Transactions</Text>
-      <p style={{ color: "var(--muted)" }}>Every create, validate, release and redirect across your vaults.</p>
+      <Text role="title" as="h1">{t("transactions.title")}</Text>
+      <p style={{ color: "var(--muted)" }}>{t("transactions.subtitle")}</p>
       <button type="button" onClick={handleExport} disabled={exporting || !rowsLoaded || visibleRows.length === 0}>
-        {exporting ? "Exporting…" : "Export CSV"}
+        {exporting ? t("transactions.exporting") : t("transactions.exportCsv")}
       </button>
       <div aria-live="polite">{exportMessage}</div>
       {error && !apiPage.invalidFilter && <p role="alert">{error}</p>}
-      {!rowsLoaded && !error && <p aria-live="polite">Loading activity...</p>}
+      {!rowsLoaded && !error && <p aria-live="polite">{t("transactions.loading")}</p>}
       {(rowsLoaded || error) && (
         <>
           <section
-            aria-label="Transaction filters"
+            aria-label={t("transactions.filters.ariaLabel")}
             style={{ display: "flex", flexWrap: "wrap", gap: 12, margin: "16px 0" }}
           >
             <label>
-              Event type{" "}
+              {t("transactions.filters.type")}{" "}
               <select
-                aria-label="Filter by event type"
+                aria-label={t("transactions.filters.typeAria")}
                 value={query.type}
                 onChange={(event) => updateQuery("type", event.target.value === "all" ? "" : event.target.value, true)}
                 aria-invalid={apiMode && filterErrorField === "type" ? true : undefined}
                 aria-describedby={apiMode && filterErrorField === "type" ? "transaction-filter-error" : undefined}
               >
-                <option value="all">All event types</option>
-                {TRANSACTION_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+                <option value="all">{t("transactions.filters.allTypes")}</option>
+                {TRANSACTION_TYPES.map((type) => <option key={type} value={type}>{t(TYPE_KEYS[type])}</option>)}
               </select>
               {apiMode && filterErrorField === "type" && error && (
                 <span id="transaction-filter-error" role="alert" style={{ display: "block", color: "var(--danger)" }}>
@@ -333,23 +341,27 @@ export default function Transactions() {
               )}
             </label>
             <label>
-              Status{" "}
+              {t("transactions.filters.status")}{" "}
               <select
-                aria-label="Filter by status"
+                aria-label={t("transactions.filters.statusAria")}
                 value={query.status}
                 disabled={apiMode}
                 onChange={(event) => updateQuery("status", event.target.value === "all" ? "" : event.target.value, true)}
               >
-                <option value="all">All statuses</option>
-                {TRANSACTION_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
+                <option value="all">{t("transactions.filters.allStatuses")}</option>
+                {TRANSACTION_STATUSES.map((status) => (
+                  <option key={status} value={status}>
+                    {STATUS_KEYS[status] ? t(STATUS_KEYS[status]) : status}
+                  </option>
+                ))}
               </select>
-              {apiMode && <span className="sr-only">Status filtering is not supported by the transactions API.</span>}
+              {apiMode && <span className="sr-only">{t("transactions.filters.statusUnsupported")}</span>}
             </label>
             <label>
-              Date from{" "}
+              {t("transactions.filters.dateFrom")}{" "}
               <input
                 type="datetime-local"
-                aria-label="Filter transactions from date"
+                aria-label={t("transactions.filters.dateFromAria")}
                 value={dateTimeLocalValue(query.dateFrom)}
                 onChange={(event) => updateQuery("date_from", dateTimeApiValue(event.target.value), true)}
                 aria-invalid={apiMode && filterErrorField === "dateFrom" ? true : undefined}
@@ -360,10 +372,10 @@ export default function Transactions() {
               )}
             </label>
             <label>
-              Date to{" "}
+              {t("transactions.filters.dateTo")}{" "}
               <input
                 type="datetime-local"
-                aria-label="Filter transactions to date"
+                aria-label={t("transactions.filters.dateToAria")}
                 value={dateTimeLocalValue(query.dateTo)}
                 onChange={(event) => updateQuery("date_to", dateTimeApiValue(event.target.value), true)}
                 aria-invalid={apiMode && filterErrorField === "dateTo" ? true : undefined}
@@ -374,12 +386,12 @@ export default function Transactions() {
               )}
             </label>
             <label>
-              Minimum amount{" "}
+              {t("transactions.filters.amountMin")}{" "}
               <input
                 type="number"
                 min="0"
                 step="any"
-                aria-label="Filter transactions by minimum amount"
+                aria-label={t("transactions.filters.amountMinAria")}
                 value={query.amountMin ?? ""}
                 onChange={(event) => updateQuery("amount_min", event.target.value, true)}
                 aria-invalid={apiMode && filterErrorField === "amountMin" ? true : undefined}
@@ -390,12 +402,12 @@ export default function Transactions() {
               )}
             </label>
             <label>
-              Maximum amount{" "}
+              {t("transactions.filters.amountMax")}{" "}
               <input
                 type="number"
                 min="0"
                 step="any"
-                aria-label="Filter transactions by maximum amount"
+                aria-label={t("transactions.filters.amountMaxAria")}
                 value={query.amountMax ?? ""}
                 onChange={(event) => updateQuery("amount_max", event.target.value, true)}
                 aria-invalid={apiMode && filterErrorField === "amountMax" ? true : undefined}
@@ -406,33 +418,38 @@ export default function Transactions() {
               )}
             </label>
             <label>
-              Page size{" "}
+              {t("transactions.filters.pageSize")}{" "}
               <select
-                aria-label="Transactions page size"
+                aria-label={t("transactions.filters.pageSizeAria")}
                 value={pageSize}
                 onChange={(event) => updatePageSize(Number(event.target.value))}
               >
                 {TRANSACTIONS_PAGE_SIZE_OPTIONS.map((size) => (
-                  <option key={size} value={size}>{size} per page</option>
+                  <option key={size} value={size}>{t("transactions.filters.perPage", { size })}</option>
                 ))}
               </select>
             </label>
           </section>
           {visibleRows.length === 0 && !loading && !error && (
             !apiMode && fixtureRows?.length === 0
-              ? <p>No activity yet. <Link to="/vaults/create">Create a vault</Link>.</p>
-              : <p>No transactions match the selected filters.</p>
+              ? (
+                <p>
+                  {t("transactions.empty.noActivityPrefix")}{" "}
+                  <Link to="/vaults/create">{t("transactions.empty.createVaultLink")}</Link>.
+                </p>
+              )
+              : <p>{t("transactions.empty.noMatches")}</p>
           )}
           <SortLiveRegion message={sortAnnouncement} />
-          {loading && <p aria-live="polite">Loading activity...</p>}
+          {loading && <p aria-live="polite">{t("transactions.loading")}</p>}
           <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 740 }}>
             <thead>
               <tr style={{ textAlign: "left", color: "var(--muted)" }}>
                 <SortableHeader
                   columnKey="timestamp"
-                  label="When"
-                  announcementLabel="when"
+                  label={t("transactions.columns.when")}
+                  announcementLabel={t("transactions.columns.whenAnnouncement")}
                   activeKey={query.sort}
                   dir={query.dir}
                   defaultDir="desc"
@@ -440,33 +457,33 @@ export default function Transactions() {
                 />
                 <SortableHeader
                   columnKey="type"
-                  label="Event"
-                  announcementLabel="event"
+                  label={t("transactions.columns.event")}
+                  announcementLabel={t("transactions.columns.eventAnnouncement")}
                   activeKey={query.sort}
                   dir={query.dir}
                   defaultDir="asc"
                   onSort={handleSort}
                 />
-                <th scope="col" style={{ padding: 8 }}>Vault</th>
+                <th scope="col" style={{ padding: 8 }}>{t("transactions.columns.vault")}</th>
                 <SortableHeader
                   columnKey="amount"
-                  label="Amount (USDC)"
-                  announcementLabel="amount"
+                  label={t("transactions.columns.amountUsdc")}
+                  announcementLabel={t("transactions.columns.amountAnnouncement")}
                   activeKey={query.sort}
                   dir={query.dir}
                   defaultDir="asc"
                   align="right"
                   onSort={handleSort}
                 />
-                <th scope="col" style={{ padding: 8 }}>Hash</th>
-                <th scope="col" style={{ padding: 8 }}>Status</th>
+                <th scope="col" style={{ padding: 8 }}>{t("transactions.columns.hash")}</th>
+                <th scope="col" style={{ padding: 8 }}>{t("transactions.columns.status")}</th>
                 {apiMode && !SERVER_TRANSACTION_SORT_KEYS.includes("fee") ? (
-                  <th scope="col" style={{ padding: 8, textAlign: "right" }}>Fee (USDC)</th>
+                  <th scope="col" style={{ padding: 8, textAlign: "right" }}>{t("transactions.columns.feeUsdc")}</th>
                 ) : (
                   <SortableHeader
                     columnKey="fee"
-                    label="Fee (USDC)"
-                    announcementLabel="fee"
+                    label={t("transactions.columns.feeUsdc")}
+                    announcementLabel={t("transactions.columns.feeAnnouncement")}
                     activeKey={query.sort}
                     dir={query.dir}
                     defaultDir="asc"
@@ -480,13 +497,15 @@ export default function Transactions() {
               {visibleRows.map((row) => (
                 <tr key={row.id} style={{ borderTop: "1px solid var(--border, #8883)" }}>
                   <td style={{ padding: 8, whiteSpace: "nowrap" }}>{formatDateTime(row.timestamp)}</td>
-                  <td style={{ padding: 8 }}>{LABEL[row.type] ?? row.type}</td>
+                  <td style={{ padding: 8 }}>{TYPE_KEYS[row.type] ? t(TYPE_KEYS[row.type]) : row.type}</td>
                   <td style={{ padding: 8 }}>{row.vault}</td>
                   <td style={{ padding: 8, textAlign: "right" }}>{formatUsdc(row.amount)}</td>
                   <td style={{ padding: 8, fontFamily: "monospace" }}>
                     <TxHashCell hash={row.hash} network={network} />
                   </td>
-                  <td style={{ padding: 8 }}>{row.status ?? "—"}</td>
+                  <td style={{ padding: 8 }}>
+                    {row.status ? (STATUS_KEYS[row.status] ? t(STATUS_KEYS[row.status]) : row.status) : "—"}
+                  </td>
                   <td style={{ padding: 8, textAlign: "right" }}>
                     {row.fee == null ? "—" : formatUsdc(row.fee)}
                   </td>
@@ -496,14 +515,14 @@ export default function Transactions() {
             {apiMode ? apiPage.total !== undefined ? (
               <tfoot>
                 <tr style={{ borderTop: "2px solid var(--border, #8883)", fontWeight: 600 }}>
-                  <td style={{ padding: 8 }} colSpan={7}>Total transactions ({apiPage.total})</td>
+                  <td style={{ padding: 8 }} colSpan={7}>{t("transactions.totals.apiTotal", { count: apiPage.total })}</td>
                 </tr>
               </tfoot>
             ) : null : (
               <tfoot>
                 <tr style={{ borderTop: "2px solid var(--border, #8883)", fontWeight: 600 }}>
                   <td style={{ padding: 8 }} colSpan={3}>
-                    Filtered total ({totals.count} {totals.count === 1 ? "transaction" : "transactions"})
+                    {t("transactions.totals.filtered", { count: totals.count })}
                   </td>
                   <td style={{ padding: 8, textAlign: "right" }}>{formatUsdc(totals.totalAmount)}</td>
                   <td />
@@ -515,17 +534,17 @@ export default function Transactions() {
           </table>
           </div>
           {apiMode ? (query.page > 1 || apiPage.hasMore) && (
-            <nav aria-label="Transactions pagination" className="flex items-center justify-center gap-3">
+            <nav aria-label={t("transactions.pagination.ariaLabel")} className="flex items-center justify-center gap-3">
               <button type="button" onClick={() => goToPage(query.page - 1)} disabled={query.page <= 1}>
-                Previous
+                {t("pagination.previous")}
               </button>
-              <span aria-live="polite">Page {query.page}</span>
+              <span aria-live="polite">{t("transactions.pagination.page", { page: query.page })}</span>
               <button type="button" onClick={() => goToPage(query.page + 1)} disabled={!apiPage.hasMore}>
-                Next
+                {t("pagination.next")}
               </button>
             </nav>
           ) : fixturePagination.pageCount > 1 ? (
-            <Pagination pagination={fixturePagination} onPageChange={goToPage} ariaLabel="Transactions pagination" />
+            <Pagination pagination={fixturePagination} onPageChange={goToPage} ariaLabel={t("transactions.pagination.ariaLabel")} />
           ) : null}
         </>
       )}
