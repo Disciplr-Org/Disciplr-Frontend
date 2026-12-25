@@ -11,6 +11,7 @@ import { peek, subscribe } from "../services/queryCache";
 import { listVaults, listVaultsPage, vaultsPageCacheKey } from "../services/vaultService";
 import { vaultProgressPct } from "../utils/vaultLifecycle";
 import { paginate } from "../utils/paginate";
+import { buildVaultsFilename, downloadCsv, toCsv } from "../utils/csv";
 import {
   parseVaultsQuery,
   serializeVaultsQuery,
@@ -189,6 +190,18 @@ export default function Vaults() {
   const sortedVaults = useMemo(() => {
     return serverPaging ? filteredVaults : sortVaults(filteredVaults, sort);
   }, [serverPaging, filteredVaults, sort]);
+
+  const [exportAnnouncement, setExportAnnouncement] = useState("");
+
+  const handleExportCsv = useCallback(() => {
+    if (sortedVaults.length === 0) return;
+    const csv = toCsv(sortedVaults, "vaults");
+    const filename = buildVaultsFilename(scope, status);
+    downloadCsv(csv, filename);
+    setExportAnnouncement(
+      `Exported ${sortedVaults.length} ${sortedVaults.length === 1 ? "vault" : "vaults"} to ${filename}`,
+    );
+  }, [sortedVaults, scope, status]);
 
   // Paginate with clamping
   const paginationResult = useMemo(() => {
@@ -376,6 +389,31 @@ export default function Vaults() {
               of {paginationResult.totalItems}
             </span>
           )}
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={loading || Boolean(error) || sortedVaults.length === 0}
+            style={{
+              padding: "8px 14px",
+              borderRadius: "var(--radius)",
+              border: "1px solid var(--border)",
+              background: "var(--surface)",
+              color: "var(--text)",
+              font: "inherit",
+              fontSize: 14,
+              cursor:
+                loading || Boolean(error) || sortedVaults.length === 0
+                  ? "not-allowed"
+                  : "pointer",
+              opacity:
+                loading || Boolean(error) || sortedVaults.length === 0 ? 0.5 : 1,
+            }}
+          >
+            Export CSV
+          </button>
+          <span role="status" aria-live="polite" className="sr-only">
+            {exportAnnouncement}
+          </span>
         </div>
       </div>
 
