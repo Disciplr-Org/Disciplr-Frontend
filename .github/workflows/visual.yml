@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     container:
-      # Pinned image: keep the version in sync with @playwright/test in package.json.
-      image: mcr.microsoft.com/playwright:v1.49.1-jammy
+      # Pinned image: keep the version in sync with @playwright/test in pnpm-lock.yaml.
+      image: mcr.microsoft.com/playwright:v1.64.1-jammy
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

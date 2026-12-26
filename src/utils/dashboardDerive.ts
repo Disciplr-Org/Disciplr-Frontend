@@ -11,6 +11,61 @@ export interface TxLike {
   timestamp: string;
 }
 
+export interface MonthlySuccess {
+  month: string;
+  rate: number | null;
+  total: number;
+}
+
+export function computeMonthlySuccess(
+  vaults: Vault[],
+  now: Date = new Date(),
+  months: number = 6,
+): MonthlySuccess[] {
+  const count = Math.max(0, Math.floor(months));
+  const buckets = new Map<string, { success: number; total: number }>();
+  const locale = typeof navigator !== "undefined" ? navigator.language : "en-US";
+  const result: MonthlySuccess[] = [];
+
+  for (let offset = count - 1; offset >= 0; offset -= 1) {
+    const date = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+    const key = `${date.getFullYear()}-${date.getMonth()}`;
+    buckets.set(key, { success: 0, total: 0 });
+    result.push({
+      month: new Intl.DateTimeFormat(locale, { month: "short", year: "numeric" }).format(date),
+      rate: null,
+      total: 0,
+    });
+  }
+
+  for (const vault of vaults) {
+    if (!["completed", "failed", "cancelled"].includes(vault.status)) continue;
+    const settledRaw =
+      vault.cancelledAt ??
+      vault.transactions?.find((tx) => tx.type === "release")?.timestamp ??
+      vault.deadline;
+    const settled = new Date(settledRaw);
+    if (!Number.isFinite(settled.getTime())) continue;
+    const key = `${settled.getFullYear()}-${settled.getMonth()}`;
+    const bucket = buckets.get(key);
+    if (!bucket) continue;
+    bucket.total += 1;
+    if (vault.status === "completed") bucket.success += 1;
+  }
+
+  return result.map((item, index) => {
+    const offset = count - 1 - index;
+    const date = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+    const bucket = buckets.get(`${date.getFullYear()}-${date.getMonth()}`);
+    if (!bucket || bucket.total === 0) return item;
+    return {
+      ...item,
+      rate: Math.round((bucket.success / bucket.total) * 100),
+      total: bucket.total,
+    };
+  });
+}
+
 /** API/service transaction types -> dashboard activity types. */
 const TYPE_MAP: Record<string, Activity["type"]> = {
   create: "created",
