@@ -13,7 +13,7 @@ import { VaultDetailContent } from "../components/vault/VaultDetailContent";
 
 export default function VaultDetail() {
   const { id } = useParams<{ id: string }>();
-  const { view, retry } = useVaultDetail(id);
+  const { view, retry, timeline, timelineSource } = useVaultDetail(id);
   const { address, network } = useWallet();
   // Page title is "<vault name> · Disciplr" (see useDocumentTitle).
   useDocumentTitle(view.status === "ready" ? view.vault.name : "");
@@ -38,6 +38,8 @@ export default function VaultDetail() {
           vault={view.vault}
           walletAddress={address}
           walletNetwork={network}
+          timeline={timeline}
+          timelineSource={timelineSource}
           onChanged={retry}
         />
       );

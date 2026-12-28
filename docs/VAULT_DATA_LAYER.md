@@ -107,7 +107,15 @@ const { data, error, status, isStale, refetch } = useCachedQuery<Vault[]>(
 - **Safety:** no state updates after unmount; `enabled: false` skips fetching entirely (used for invalid vault ids).
 - **Fixture mode:** the hook only talks to the in-memory cache and the supplied fetcher, so it works unchanged with the mock-backed `vaultService` when the API is disabled — the fetcher decides fixture vs. API behavior.
 
-Current consumers: `useVaultDetail` (`vault:<id>`) and the Vaults page loader (`"vaults"`).
+Current consumers: `useVaultDetail` (`vault:<id>` and `vault:timeline:<id>` for the event timeline) and the Vaults page loader (`"vaults"`).
+---
+## Vault Event Timeline (`GET /vaults/:id/timeline`, #1780)
+The vault detail timeline is authoritative server data when available:
+- **Service seam:** `getVaultTimeline(id)` (`src/services/vaultService.ts`) reads `apiGetVaultTimeline(id)` (`src/services/api.ts`) and caches under `vaultTimelineCacheKey(id)` → `vault:timeline:<id>` — a prefix of `vault:`, so `invalidateVaultCaches()` (called after every vault mutation) drops it. It resolves `null` when the API is disabled, in demo mode, or for demo/hostile ids, and rejects propagate to the caller.
+- **Parsing:** each `{ timestamp, data }` item is validated by `parseApiTimelineEvent` (mirrors `parseApiActivity`). Malformed rows are dropped with a `logger.warn` carrying only the row index and issue codes — never the raw payload. Unknown `action`/`type` discriminators render with the neutral `Vault Event` label instead of crashing.
+- **Hook:** `useVaultDetail` fetches the timeline alongside the vault and exposes `{ timeline, timelineSource }` where `timelineSource` is `"api"`, `"loading"` or `"derived"`. A failed, empty, demo or offline timeline read never blocks the vault view.
+- **Rendering:** `VaultTimelineCard` renders API events as an ordered list (`<ol>/<li>`) with each timestamp in a `<time dateTime>` element, the actor through `AddressDisplay` and transaction hashes as explorer links (`getExplorerTxUrl`). More than ten events collapse behind a Show all button. When no server events exist the card keeps the derived lifecycle stages (`vaultLifecycleStages`) with a small "Derived" hint.
+
 
 ---
 

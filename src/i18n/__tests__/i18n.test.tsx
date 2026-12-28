@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import {
   LocaleProvider,
@@ -7,12 +7,15 @@ import {
   useT,
   en,
   LOCALE_STORAGE_KEY,
+  detectBrowserLocale,
+  resetMemoryLocaleForTesting,
   resetMissingKeyWarnings,
   resetCatalogLoadWarnings,
   resetCatalogLoaderCache,
   type PartialMessageCatalog,
   type Locale,
 } from '../index';
+import { logger } from '../../utils/logger';
 import { es } from '../es';
 import LanguageSelector from '../../components/LanguageSelector';
 import Home from '../../pages/Home';
@@ -48,11 +51,17 @@ function createDeferred<T>() {
   return { promise, resolve, reject };
 }
 
+function setBrowserLanguages(languages: string[], language = languages[0] ?? 'en-US') {
+  vi.spyOn(window.navigator, 'languages', 'get').mockReturnValue(languages);
+  vi.spyOn(window.navigator, 'language', 'get').mockReturnValue(language);
+}
+
 beforeEach(() => {
   localStorage.clear();
   document.documentElement.lang = 'en';
   setTestLocale(null);
   setFormatLocale(null);
+  resetMemoryLocaleForTesting();
   resetMissingKeyWarnings();
   resetCatalogLoadWarnings();
   resetCatalogLoaderCache();
@@ -61,6 +70,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('i18n — LocaleProvider, useT, and LanguageSelector', () => {
@@ -333,6 +343,8 @@ describe('i18n — LocaleProvider, useT, and LanguageSelector', () => {
   });
 
   test('a locale change in one provider updates another provider and html lang', async () => {
+    // Use the storage-event transport so the test can simulate the other tab.
+    vi.stubGlobal('BroadcastChannel', undefined);
     render(
       <>
         <LocaleProvider initialLocale="en">
@@ -348,6 +360,8 @@ describe('i18n — LocaleProvider, useT, and LanguageSelector', () => {
     expect(selectors).toHaveLength(2);
     expect(selectors[1]).toHaveValue('en');
 
+    // Focusing the selector preloads (and broadcasts) the other locale.
+    fireEvent.mouseEnter(selectors[0]);
     fireEvent.change(selectors[0], { target: { value: 'es' } });
     const raw = localStorage.getItem('disciplr:cross-tab:locale');
     if (raw) {
@@ -384,5 +398,81 @@ describe('i18n — LocaleProvider, useT, and LanguageSelector', () => {
       fireEvent.change(selector, { target: { value: 'es' } }),
     ).not.toThrow();
     expect(document.documentElement.lang).toBe('es');
+  });
+
+  describe('browser locale detection', () => {
+    test('detectBrowserLocale picks the first supported primary subtag', () => {
+      expect(detectBrowserLocale(['es-MX', 'en'])).toBe('es');
+      expect(detectBrowserLocale(['fr-FR', 'de'])).toBe('en');
+      expect(detectBrowserLocale(['fr-FR', 'es-ES', 'en'])).toBe('es');
+      expect(detectBrowserLocale([])).toBe('en');
+    });
+
+    test('detectBrowserLocale falls back to en when navigator is unavailable', () => {
+      vi.stubGlobal('navigator', undefined);
+      try {
+        expect(detectBrowserLocale()).toBe('en');
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    test('a stored locale wins over browser detection', () => {
+      localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
+      setBrowserLanguages(['es']);
+
+      function LocaleProbe() {
+        const { locale } = useLocale();
+        return <span data-testid="locale">{locale}</span>;
+      }
+
+      render(
+        <LocaleProvider catalogs={{ en, es }}>
+          <LocaleProbe />
+        </LocaleProvider>,
+      );
+
+      expect(screen.getByTestId('locale')).toHaveTextContent('en');
+      expect(document.documentElement.lang).toBe('en');
+    });
+
+    test('initialLocale prop wins over both stored locale and detection', () => {
+      localStorage.setItem(LOCALE_STORAGE_KEY, 'es');
+      setBrowserLanguages(['es']);
+
+      function LocaleProbe() {
+        const { locale } = useLocale();
+        return <span data-testid="locale">{locale}</span>;
+      }
+
+      render(
+        <LocaleProvider initialLocale="en" catalogs={{ en, es }}>
+          <LocaleProbe />
+        </LocaleProvider>,
+      );
+
+      expect(screen.getByTestId('locale')).toHaveTextContent('en');
+    });
+
+    test('nothing stored renders the detected locale without persisting it', () => {
+      setBrowserLanguages(['es-MX', 'en']);
+      const debugSpy = vi.spyOn(logger, 'debug').mockImplementation(() => {});
+
+      function LocaleProbe() {
+        const { locale } = useLocale();
+        return <span data-testid="locale">{locale}</span>;
+      }
+
+      render(
+        <LocaleProvider catalogs={{ en, es }}>
+          <LocaleProbe />
+        </LocaleProvider>,
+      );
+
+      expect(screen.getByTestId('locale')).toHaveTextContent('es');
+      expect(document.documentElement.lang).toBe('es');
+      expect(localStorage.getItem(LOCALE_STORAGE_KEY)).toBeNull();
+      expect(debugSpy).toHaveBeenCalledWith(expect.stringContaining('es'));
+    });
   });
 });
