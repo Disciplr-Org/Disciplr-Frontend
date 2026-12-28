@@ -15,6 +15,8 @@ import { Skeleton } from '../components/Skeleton';
 import { isCriteriaGateOpen } from '../utils/criteriaGate';
 import { classifyEvidenceUrl, EVIDENCE_BADGE_COLORS } from '../utils/evidenceKind';
 import { clearNotesDraft, readNotesDraft, writeNotesDraft } from '../utils/notesDraft';
+import { NotesField } from '../components/NotesField';
+import { MAX_BATCH_NOTES_LENGTH } from '../utils/batchNotes';
 import { daysRemaining } from '../utils/dashboard';
 import { useCurrentTime } from '../hooks/useCurrentTime';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -248,9 +250,14 @@ export default function ValidationDetail() {
   };
 
   const gateOpen = isCriteriaGateOpen(sanitizedCriteria, checkedCriteria);
+  const notesOverLimit = notes.trim().length > MAX_BATCH_NOTES_LENGTH;
 
   const handleOpenModal = (action: 'approve' | 'reject') => {
     if (writesBlocked) return;
+    if (notesOverLimit) {
+      setActionError(t('verifier.notesLimit', { count: MAX_BATCH_NOTES_LENGTH }));
+      return;
+    }
     if (action === 'approve' && !gateOpen) {
       setActionError(t('verifier.detail.gateClosed'));
       return;
@@ -268,6 +275,12 @@ export default function ValidationDetail() {
     if (writesBlocked) return;
     // Single-flight / idempotency guard
     if (isSubmitting || submitLockRef.current) {
+      return;
+    }
+
+    // Invariant check: notes must respect the batch notes limit
+    if (modalNotes.trim().length > MAX_BATCH_NOTES_LENGTH) {
+      setActionError(t('verifier.notesLimit', { count: MAX_BATCH_NOTES_LENGTH }));
       return;
     }
 
@@ -608,40 +621,40 @@ export default function ValidationDetail() {
               </fieldset>
             )}
             
-            <label className="flex flex-col gap-2 mb-6 flex-grow">
-              <Text role="body" as="span" className="font-medium text-sm">{t('verifier.detail.notes')}</Text>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder={t('verifier.detail.notesPlaceholder')}
-                className="w-full rounded p-3 text-sm h-32 outline-none resize-none"
-                style={{
-                  border: '1px solid var(--border)',
-                  background: 'var(--bg)',
-                  color: 'var(--text)',
-                }}
-              />
-            </label>
+            <NotesField
+              id="validation-detail-notes"
+              label={<Text role="body" as="span" className="font-medium text-sm">{t('verifier.detail.notes')}</Text>}
+              value={notes}
+              onChange={setNotes}
+              placeholder={t('verifier.detail.notesPlaceholder')}
+              wrapperClassName="flex flex-col gap-2 mb-6 flex-grow"
+              textareaClassName="w-full rounded p-3 text-sm h-32 outline-none resize-none"
+              textareaStyle={{
+                border: '1px solid var(--border)',
+                background: 'var(--bg)',
+                color: 'var(--text)',
+              }}
+            />
 
             <div className="flex flex-col gap-3 mt-auto">
               <button
                 onClick={() => handleOpenModal('approve')}
-                disabled={!gateOpen || isSubmitting || approveLocked || writesBlocked}
-                aria-disabled={!gateOpen || isSubmitting || approveLocked || writesBlocked}
+                disabled={!gateOpen || isSubmitting || approveLocked || writesBlocked || notesOverLimit}
+                aria-disabled={!gateOpen || isSubmitting || approveLocked || writesBlocked || notesOverLimit}
                 aria-describedby={writesBlocked ? WRITES_BLOCKED_HINT_ID : undefined}
                 className="w-full py-3 font-bold rounded transition disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{
-                  background: gateOpen && !approveLocked && !writesBlocked ? 'var(--success)' : 'var(--muted)',
+                  background: gateOpen && !approveLocked && !writesBlocked && !notesOverLimit ? 'var(--success)' : 'var(--muted)',
                   color: gateOpen ? 'var(--success-fg)' : 'var(--surface-raised)',
-                  cursor: gateOpen && !isSubmitting && !approveLocked && !writesBlocked ? 'pointer' : 'not-allowed',
-                  opacity: gateOpen && !isSubmitting && !approveLocked && !writesBlocked ? 1 : 0.5,
+                  cursor: gateOpen && !isSubmitting && !approveLocked && !writesBlocked && !notesOverLimit ? 'pointer' : 'not-allowed',
+                  opacity: gateOpen && !isSubmitting && !approveLocked && !writesBlocked && !notesOverLimit ? 1 : 0.5,
                 }}
               >
                 {isSubmitting && confirmAction === 'approve' ? t('verifier.detail.approving') : t('verifier.detail.approve')}
               </button>
               <button
                 onClick={() => handleOpenModal('reject')}
-                disabled={isSubmitting || writesBlocked}
+                disabled={isSubmitting || writesBlocked || notesOverLimit}
                 aria-describedby={writesBlocked ? WRITES_BLOCKED_HINT_ID : undefined}
                 className="w-full py-3 font-bold rounded transition disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ background: 'var(--danger)', color: 'var(--danger-fg)' }}

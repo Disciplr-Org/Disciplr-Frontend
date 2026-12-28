@@ -163,4 +163,25 @@ describe('BatchActionBar', () => {
     expect(document.getElementById(WRITES_BLOCKED_HINT_ID)).toBeNull();
     expect(screen.getByRole('button', { name: /Approve Selected/i })).toBeEnabled();
   });
+
+  it('shows a live counter under the modal notes field with warning and error states', () => {
+    renderBar();
+
+    fireEvent.click(screen.getByRole('button', { name: /Approve Selected/i }));
+    const notes = screen.getByLabelText(/Verification Notes/i);
+    const describedBy = notes.getAttribute('aria-describedby');
+    expect(describedBy).toBeTruthy();
+    const counter = document.getElementById(describedBy as string);
+    expect(counter).toHaveTextContent('0 / 2000');
+
+    fireEvent.change(notes, { target: { value: 'a'.repeat(1800) } });
+    expect(counter).toHaveTextContent('1800 / 2000');
+    expect(counter).toHaveAttribute('data-state', 'warning');
+    expect(counter?.getAttribute('style')).toContain('var(--warning');
+
+    fireEvent.change(notes, { target: { value: 'a'.repeat(2001) } });
+    expect(counter).toHaveTextContent('2001 / 2000');
+    expect(counter).toHaveAttribute('data-state', 'error');
+    expect(counter?.getAttribute('style')).toContain('var(--danger');
+  });
 });

@@ -1228,4 +1228,65 @@ describe('ValidationDetail Page', () => {
       expect(document.getElementById(WRITES_BLOCKED_HINT_ID)).toBeNull();
     });
   });
+
+  describe('Notes character counter', () => {
+    it('shows a live counter under the notes field and warns at 90%', () => {
+      render(
+        <MemoryRouter initialEntries={['/verifier/v-101']}>
+          <ValidationDetail />
+        </MemoryRouter>,
+      );
+
+      const notesArea = screen.getByPlaceholderText(/Start adding your review notes here/i);
+      const describedBy = notesArea.getAttribute('aria-describedby');
+      expect(describedBy).toBeTruthy();
+      const counter = document.getElementById(describedBy as string);
+      expect(counter).toHaveTextContent('0 / 2000');
+
+      fireEvent.change(notesArea, { target: { value: 'a'.repeat(1800) } });
+      expect(counter).toHaveTextContent('1800 / 2000');
+      expect(counter).toHaveAttribute('data-state', 'warning');
+      expect(counter?.getAttribute('style')).toContain('var(--warning');
+      expect(screen.getByRole('button', { name: /Approve Milestone/i })).toBeEnabled();
+    });
+
+    it('shows the error state and disables submit when notes exceed the limit', () => {
+      render(
+        <MemoryRouter initialEntries={['/verifier/v-101']}>
+          <ValidationDetail />
+        </MemoryRouter>,
+      );
+
+      const notesArea = screen.getByPlaceholderText(/Start adding your review notes here/i);
+      const counter = document.getElementById(notesArea.getAttribute('aria-describedby') as string);
+
+      fireEvent.change(notesArea, { target: { value: 'a'.repeat(2001) } });
+
+      expect(counter).toHaveTextContent('2001 / 2000');
+      expect(counter).toHaveAttribute('data-state', 'error');
+      expect(counter?.getAttribute('style')).toContain('var(--danger');
+      expect(screen.getByRole('button', { name: /Approve Milestone/i })).toBeDisabled();
+      expect(screen.getByRole('button', { name: /Reject Milestone/i })).toBeDisabled();
+    });
+
+    it('announces crossing the limit once via a polite live region', () => {
+      const { container } = render(
+        <MemoryRouter initialEntries={['/verifier/v-101']}>
+          <ValidationDetail />
+        </MemoryRouter>,
+      );
+
+      const notesArea = screen.getByPlaceholderText(/Start adding your review notes here/i);
+      const liveRegion = container.querySelector('[aria-live="polite"]') as HTMLElement;
+      const message = 'Notes must be 2000 characters or fewer.';
+
+      expect(liveRegion).toBeInTheDocument();
+
+      fireEvent.change(notesArea, { target: { value: 'a'.repeat(2001) } });
+      expect(liveRegion).toHaveTextContent(message);
+
+      fireEvent.change(notesArea, { target: { value: 'a'.repeat(2002) } });
+      expect(screen.getAllByText(message)).toHaveLength(1);
+    });
+  });
 });
