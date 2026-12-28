@@ -1,62 +1,43 @@
-import React, { Suspense } from 'react'
-import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computeBenchmarkData } from '../analyticsData'
-import { _clearApiCache } from '../../services/api'
+import { BenchmarkSection } from '../analytics/BenchmarkSection'
+import { clearCache } from '../../services/queryCache'
+import { setDemoMode } from '../../services/demoMode'
+import { computeAnalyticsKpis } from '../../utils/analyticsKpis'
+import { logger } from '../../utils/logger'
 
-// ── Browser API stubs ────────────────────────────────────────────────────────
+const kpis = computeAnalyticsKpis([])
+const FULL_SUMMARY = {
+  avgSuccessRate: 68,
+  avgDurationDays: 14,
+  avgStreak: 3,
+  avgMilestonesPerMonth: 5,
+  generatedAt: '2026-12-01T00:00:00Z',
+}
 
-beforeAll(() => {
-  Object.defineProperty(window, 'matchMedia', {
-    writable: true,
-    value: (query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: () => {},
-      removeListener: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    }),
-  })
+let fetchMock: ReturnType<typeof vi.fn>
+
+function respondWith(body: unknown) {
+  fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => body } as Response)
+}
+
+beforeEach(() => {
+  clearCache()
+  setDemoMode(false)
+  vi.stubEnv('VITE_API', 'https://api.test/api')
+  fetchMock = vi.fn()
+  vi.stubGlobal('fetch', fetchMock)
+  vi.spyOn(logger, 'warn').mockImplementation(() => {})
 })
-
-vi.mock('recharts', () => ({
-  ResponsiveContainer: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  AreaChart: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  BarChart: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  PieChart: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  Area: () => null, Bar: () => null, Pie: () => null, Cell: () => null,
-  XAxis: () => null, YAxis: () => null, CartesianGrid: () => null,
-  Tooltip: () => null, Legend: () => null,
-  LineChart: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  Line: () => null,
-}))
-
-vi.mock('jspdf', () => ({
-  default: class { text() {} save() {} addImage() {} rect() {} line() {}
-    setFillColor() {} setTextColor() {} setFontSize() {} setFont() {}
-    setDrawColor() {} setLineWidth() {} },
-}))
-
-vi.mock('../../context/WalletContext', () => ({
-  WalletProvider: ({ children }: any) => <>{children}</>,
-  useWallet: () => ({ address: null, network: null, balance: null, isConnecting: false, error: null, connect: async () => {}, disconnect: () => {}, checkConnection: async () => {} }),
-}))
-
-vi.mock('../../context/ThemeContext', () => ({
-  ThemeProvider: ({ children }: any) => <>{children}</>,
-  useTheme: () => ({ theme: 'light', toggleTheme: vi.fn() }),
-}))
 
 afterEach(() => {
+  clearCache()
+  setDemoMode(false)
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
-  _clearApiCache()
 })
-
-// ── computeBenchmarkData — pure unit tests ────────────────────────────────────
 
 describe('computeBenchmarkData()', () => {
   const baseKpis = { averageSuccessRate: 80, totalMilestones: 10, streak: 5, avgDuration: 20 }
@@ -72,10 +53,10 @@ describe('computeBenchmarkData()', () => {
     const rows = computeBenchmarkData(baseKpis, {
       avgSuccessRate: 68, avgDurationDays: 14, avgStreak: 3, avgMilestonesPerMonth: 5,
     })
-    expect(rows[0]).toMatchObject({ metric: 'Success Rate',  platform: 68 })
-    expect(rows[1]).toMatchObject({ metric: 'Avg Duration',  platform: 14 })
-    expect(rows[2]).toMatchObject({ metric: 'Streak',        platform: 3  })
-    expect(rows[3]).toMatchObject({ metric: 'Milestones/mo', platform: 5  })
+    expect(rows[0]).toMatchObject({ id: 'successRate', platform: 68 })
+    expect(rows[1]).toMatchObject({ id: 'avgDuration', platform: 14 })
+    expect(rows[2]).toMatchObject({ id: 'streak', platform: 3  })
+    expect(rows[3]).toMatchObject({ id: 'milestonesPerMonth', platform: 5  })
   })
 
   it('leaves a row platform undefined when that field is absent from the arg', () => {
@@ -100,68 +81,48 @@ describe('computeBenchmarkData()', () => {
   })
 })
 
-// ── BenchmarkSection integration — full Analytics page ───────────────────────
+describe('BenchmarkSection', () => {
+  it('renders platform bars and arrows when the API returns a full summary', async () => {
+    respondWith(FULL_SUMMARY)
+    render(<BenchmarkSection kpis={kpis} />)
 
-
-describe('BenchmarkSection — valid platform summary', () => {
-  it('renders platform bars and arrows when API returns a full summary', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        avgSuccessRate: 68,
-        avgDurationDays: 14,
-        avgStreak: 3,
-        avgMilestonesPerMonth: 5,
-        generatedAt: '2026-12-01T00:00:00Z',
-      }),
-    }))
-
-    const { default: Analytics } = await import('../Analytics')
-    render(<MemoryRouter><Analytics /></MemoryRouter>)
-
-    await waitFor(() => expect(screen.getByText('Analytics')).toBeInTheDocument(), { timeout: 5000 })
-    await waitFor(() => expect(screen.getAllByText('Platform avg').length).toBeGreaterThan(0), { timeout: 3000 })
-
+    expect(await screen.findAllByText('Platform avg')).toHaveLength(4)
+    expect(screen.getAllByText(/[↑↓] You:/)).toHaveLength(4)
     expect(screen.queryByTestId('bench-unavailable')).not.toBeInTheDocument()
     expect(screen.getByText(/Platform data as of/)).toBeInTheDocument()
   })
-})
 
-describe('BenchmarkSection — NaN field in summary', () => {
-  it('hides the platform bar only for the metric with NaN, shows others', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        avgSuccessRate: NaN,
-        avgDurationDays: 14,
-        avgStreak: 3,
-        avgMilestonesPerMonth: 5,
-      }),
-    }))
+  it('hides the comparison only for the metric with a NaN value', async () => {
+    respondWith({ ...FULL_SUMMARY, avgSuccessRate: NaN })
+    render(<BenchmarkSection kpis={kpis} />)
 
-    const { default: Analytics } = await import('../Analytics')
-    render(<MemoryRouter><Analytics /></MemoryRouter>)
-
-    await waitFor(() => expect(screen.getByText('Analytics')).toBeInTheDocument(), { timeout: 5000 })
-    await waitFor(() => expect(screen.getAllByText('Platform avg').length).toBeGreaterThan(0), { timeout: 3000 })
-
-    // Three platform bars should be present (duration, streak, milestones) — not four
-    expect(screen.getAllByText('Platform avg')).toHaveLength(3)
+    expect(await screen.findAllByText('Platform avg')).toHaveLength(3)
+    expect(screen.getAllByText(/[↑↓] You:/)).toHaveLength(3)
   })
-})
 
-describe('BenchmarkSection — fetch fails', () => {
-  it('shows "Platform average unavailable" and no platform bars', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network error')))
+  it('shows "Platform average unavailable" and no arrows when the fetch fails', async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 400, json: async () => ({}) } as Response)
+    render(<BenchmarkSection kpis={kpis} />)
 
-    const { default: Analytics } = await import('../Analytics')
-    render(<MemoryRouter><Analytics /></MemoryRouter>)
-
-    await waitFor(() => expect(screen.getByText('Analytics')).toBeInTheDocument(), { timeout: 5000 })
-    await waitFor(() => expect(screen.getByTestId('bench-unavailable')).toBeInTheDocument(), { timeout: 3000 })
-
-    expect(screen.getByText('Platform average unavailable')).toBeInTheDocument()
+    expect(await screen.findByTestId('bench-unavailable')).toHaveTextContent('Platform average unavailable')
     expect(screen.queryByText('Platform avg')).not.toBeInTheDocument()
-    expect(screen.queryByText(/Platform data as of/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/[↑↓]/)).not.toBeInTheDocument()
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('BENCH_SUMMARY_FETCH_ERR'),
+      expect.anything(),
+    )
+  })
+
+  it('never calls the API in fixture or demo mode', () => {
+    vi.stubEnv('VITE_API', '')
+    const view = render(<BenchmarkSection kpis={kpis} />)
+    expect(screen.getByTestId('bench-unavailable')).toBeInTheDocument()
+    view.unmount()
+
+    vi.stubEnv('VITE_API', 'https://api.test/api')
+    setDemoMode(true)
+    render(<BenchmarkSection kpis={kpis} />)
+    expect(screen.getByTestId('bench-unavailable')).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

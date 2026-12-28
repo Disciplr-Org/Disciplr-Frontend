@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { parseAnalyticsSummary, apiAnalyticsSummary, _clearApiCache } from '../api'
+import { parseAnalyticsSummary, apiAnalyticsSummary } from '../api'
+import { clearCache } from '../queryCache'
 
 // ── parseAnalyticsSummary ─────────────────────────────────────────────────────
 
@@ -54,6 +55,10 @@ describe('parseAnalyticsSummary()', () => {
     expect(result).not.toHaveProperty('generatedAt')
   })
 
+  it('omits null fields instead of turning them into 0', () => {
+    expect(parseAnalyticsSummary({ avgStreak: null, avgSuccessRate: '' })).toEqual({})
+  })
+
   it('returns empty object when all fields are missing', () => {
     expect(parseAnalyticsSummary({})).toEqual({})
   })
@@ -63,12 +68,15 @@ describe('parseAnalyticsSummary()', () => {
 
 describe('apiAnalyticsSummary()', () => {
   beforeEach(() => {
-    _clearApiCache()
+    clearCache()
+    vi.stubEnv('VITE_API', 'https://api.test/api')
   })
 
   afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
-    _clearApiCache()
+    clearCache()
   })
 
   it('returns a parsed PlatformSummary on a successful fetch', async () => {
@@ -92,8 +100,8 @@ describe('apiAnalyticsSummary()', () => {
   })
 
   it('throws when the response is not ok', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }))
-    await expect(apiAnalyticsSummary()).rejects.toThrow('503')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 400, json: async () => ({}) }))
+    await expect(apiAnalyticsSummary()).rejects.toThrow('400')
   })
 
   it('caches the promise so fetch is called only once for concurrent calls', async () => {
@@ -115,7 +123,7 @@ describe('apiAnalyticsSummary()', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     await apiAnalyticsSummary()
-    _clearApiCache()
+    clearCache()
     await apiAnalyticsSummary()
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
