@@ -12,6 +12,8 @@ const PROTECTED_PATTERNS = new Set<string>([
   '/verifier/queue/:vaultId',
   '/settings/webhooks',
   '/settings/api-keys',
+  '/orgs/:orgId/vaults',
+  '/orgs/:orgId/members',
 ])
 
 const CONCRETE_PARAMS: Record<string, string> = {
@@ -19,6 +21,8 @@ const CONCRETE_PARAMS: Record<string, string> = {
   '/vaults/:id/transactions': '/vaults/1/transactions',
   '/verifier/queue/:vaultId': '/verifier/queue/v-101', // fixture task id from src/fixtures/validations.ts
   '/help/articles/:slug': '/help/articles/creating-a-vault',
+  '/orgs/:orgId/vaults': '/orgs/org-1/vaults',
+  '/orgs/:orgId/members': '/orgs/org-1/members',
   '*': '/this-route-does-not-exist',
 }
 

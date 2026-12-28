@@ -18,6 +18,8 @@ export const ROUTE_TITLES = [
   { path: '/help/articles/:slug', title: 'Help Article' },
   { path: '/analytics', title: 'Analytics' },
   { path: '/organizations/:orgId/analytics', title: 'Organization Analytics' },
+  { path: '/orgs/:orgId/vaults', title: 'Organization Vaults' },
+  { path: '/orgs/:orgId/members', title: 'Organization Members' },
   { path: '/notifications', title: 'Notifications' },
   { path: '/notifications/settings', title: 'Notification Settings' },
   { path: '/settings/privacy', title: 'Privacy & Data' },
