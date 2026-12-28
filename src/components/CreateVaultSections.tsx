@@ -10,7 +10,7 @@ import {
   type DeadlinePreset,
 } from "../utils/deadlinePresets";
 import { formatUsdcInput, parseUsdcInput } from "../utils/usdcInput";
-import { autoSplitUsdc, usdcToStroops, sumStroops, stroopsToUsdc } from "../utils/allocation";
+import { usdcToStroops, sumStroops, stroopsToUsdc } from "../utils/allocation";
 import type {
   CreateVaultErrors,
   CreateVaultMilestoneInput,
