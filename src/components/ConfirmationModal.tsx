@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Modal } from './Modal';
 import { X, AlertTriangle, CheckCircle, XCircle, ExternalLink } from 'lucide-react';
 import { Text } from './Text';
+import { NotesField } from './NotesField';
 import { SafeLink } from './SafeLink';
 import { useT } from '../i18n';
 import {
@@ -210,30 +211,29 @@ export function ConfirmationModal({
                 </div>
               )}
 
-              <div className="flex flex-col gap-2">
-                <label htmlFor="modal-notes">
+              <NotesField
+                id="modal-notes"
+                label={
                   <Text role="body" as="span" className="font-semibold text-[var(--muted)] text-sm">
                     {t('common.verificationNotes')} {decision === 'reject' && <span className="text-[var(--danger)]">*</span>}
                   </Text>
-                </label>
-                <textarea
-                  id="modal-notes"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  disabled={isSubmitting}
-                  placeholder={
-                    decision === 'reject'
-                      ? t('common.rejectionReasonRequiredPlaceholder')
-                      : t('common.optionalCommentsPlaceholder')
-                  }
-                  className="w-full min-h-[100px] p-3 rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text)] focus:ring-[length:var(--focus-ring-width)] focus:ring-[var(--focus-ring-color)] focus:ring-offset-[length:var(--focus-ring-offset)] focus:border-transparent outline-none transition-all text-sm"
-                />
-                {decision === 'reject' && !notes.trim() && (
-                  <Text role="caption" as="span" className="text-[var(--danger-text)]">
-                    {t('common.notesRequiredForRejection')}
-                  </Text>
-                )}
-              </div>
+                }
+                value={notes}
+                onChange={setNotes}
+                disabled={isSubmitting}
+                placeholder={
+                  decision === 'reject'
+                    ? t('common.rejectionReasonRequiredPlaceholder')
+                    : t('common.optionalCommentsPlaceholder')
+                }
+                wrapperClassName="flex flex-col gap-2"
+                textareaClassName="w-full min-h-[100px] p-3 rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] text-[var(--text)] focus:ring-[length:var(--focus-ring-width)] focus:ring-[var(--focus-ring-color)] focus:ring-offset-[length:var(--focus-ring-offset)] focus:border-transparent outline-none transition-all text-sm"
+                helperText={
+                  decision === 'reject' && !notes.trim()
+                    ? t('common.notesRequiredForRejection')
+                    : null
+                }
+              />
             </>
           )}
         </div>
