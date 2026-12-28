@@ -101,13 +101,23 @@ export const milestoneTypes = [
   { type: 'Sleep Schedule', count: 3 },
 ]
 
+export type BenchmarkRow = {
+  metric: string
+  you: number
+  platform: number | undefined
+  unit: string
+}
+
 // Benchmarking data
-export function computeBenchmarkData(kpis: { averageSuccessRate: number; totalMilestones: number; streak?: number; avgDuration?: number }) {
+export function computeBenchmarkData(
+  kpis: { averageSuccessRate: number; totalMilestones: number; streak?: number; avgDuration?: number },
+  platform: { avgSuccessRate?: number; avgDurationDays?: number; avgStreak?: number; avgMilestonesPerMonth?: number } = {},
+): BenchmarkRow[] {
   return [
-    { metric: 'Success Rate', you: Math.round(kpis.averageSuccessRate), platform: 68, unit: '%' },
-    { metric: 'Avg Duration', you: kpis.avgDuration ?? 0, platform: 14, unit: 'd' },
-    { metric: 'Streak', you: kpis.streak ?? 0, platform: 3, unit: '' },
-    { metric: 'Milestones/mo', you: kpis.totalMilestones, platform: 5, unit: '' },
+    { metric: 'Success Rate',  you: Math.round(kpis.averageSuccessRate), platform: platform.avgSuccessRate,       unit: '%' },
+    { metric: 'Avg Duration',  you: kpis.avgDuration ?? 0,               platform: platform.avgDurationDays,      unit: 'd' },
+    { metric: 'Streak',        you: kpis.streak ?? 0,                    platform: platform.avgStreak,            unit: '' },
+    { metric: 'Milestones/mo', you: kpis.totalMilestones,                platform: platform.avgMilestonesPerMonth, unit: '' },
   ]
 }
 

@@ -19,6 +19,7 @@ import { getAnalyticsChartTokens, buildAnalyticsSeriesColors } from './analytics
 import type { ChartLegendEntry } from '../components/ChartLegend'
 import { toCsv, downloadCsv } from '../utils/csv'
 import { analyticsPeriodData, prevPeriodData, vaultStatusData, milestoneTypes, computeBenchmarkData, TEAM_CHART_DATA } from './analyticsData'
+import { usePlatformBenchmarks } from '../hooks/usePlatformBenchmarks'
 
 const PERIODS: Period[] = ['7d', '30d', '90d', '1y', 'All']
 
@@ -170,7 +171,15 @@ export default function Analytics() {
     [chartData, prevChartData]
   )
 
-  const benchmarkData = useMemo(() => computeBenchmarkData(kpis), [kpis])
+  const platformBenchmarks = usePlatformBenchmarks()
+
+  const benchmarkData = useMemo(
+    () => computeBenchmarkData(
+      kpis,
+      platformBenchmarks.status === 'ready' ? platformBenchmarks.summary : {},
+    ),
+    [kpis, platformBenchmarks],
+  )
 
   const bestPeriod = useMemo(() => {
   if (!chartData.length) return null;
@@ -821,31 +830,47 @@ const currentStreak = useMemo(() => {
         <div style={{ marginBottom: '2rem' }}>
           <SectionTitle>Benchmarking — You vs Platform Average</SectionTitle>
           <Card>
+            {platformBenchmarks.status === 'unavailable' && (
+              <div data-testid="bench-unavailable" style={{ fontSize: '0.82rem', color: 'var(--muted)', marginBottom: '1rem' }}>
+                Platform average unavailable
+              </div>
+            )}
+            {platformBenchmarks.status === 'ready' && platformBenchmarks.summary.generatedAt && (
+              <div style={{ fontSize: '0.75rem', color: 'var(--muted)', marginBottom: '1rem' }}>
+                Platform data as of {new Date(platformBenchmarks.summary.generatedAt).toLocaleDateString()}
+              </div>
+            )}
             <div className="bench-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1.25rem' }}>
-              {benchmarkData.map((item, i) => (
-                <div key={i}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', marginBottom: '0.4rem' }}>
-                    <span style={{ color: 'var(--muted)' }}>{item.metric}</span>
-                    <span style={{ color: item.you >= item.platform ? seriesColors.success : seriesColors.failed, fontWeight: 700 }}>
-                      {item.you >= item.platform ? '↑' : '↓'} You: {item.you}{item.unit}
-                    </span>
-                  </div>
-                  {/* Your bar */}
-                  <div style={{ marginBottom: '0.25rem' }}>
-                    <div style={{ fontSize: '0.72rem', color: seriesColors.success, marginBottom: '0.15rem' }}>You</div>
-                    <div style={{ height: 8, background: 'var(--border)', borderRadius: 99 }}>
-                      <div className="disciplr-progress-bar" style={{ height: '100%', width: `${Math.min((item.you / (Math.max(item.you, item.platform) * 1.2)) * 100, 100)}%`, background: seriesColors.success, borderRadius: 99 }} />
+              {benchmarkData.map((item, i) => {
+                const hasPlatform = item.platform !== undefined
+                const scale = hasPlatform ? Math.max(item.you, item.platform) * 1.2 : item.you * 1.2 || 1
+                return (
+                  <div key={i}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', marginBottom: '0.4rem' }}>
+                      <span style={{ color: 'var(--muted)' }}>{item.metric}</span>
+                      <span style={{ color: hasPlatform ? (item.you >= item.platform! ? seriesColors.success : seriesColors.failed) : 'var(--muted)', fontWeight: 700 }}>
+                        {hasPlatform && (item.you >= item.platform! ? '↑ ' : '↓ ')}You: {item.you}{item.unit}
+                      </span>
                     </div>
-                  </div>
-                  {/* Platform bar */}
-                  <div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--muted)', marginBottom: '0.15rem' }}>Platform avg</div>
-                    <div style={{ height: 8, background: 'var(--border)', borderRadius: 99 }}>
-                      <div style={{ height: '100%', width: `${Math.min((item.platform / (Math.max(item.you, item.platform) * 1.2)) * 100, 100)}%`, background: 'var(--muted)', borderRadius: 99 }} />
+                    {/* Your bar */}
+                    <div style={{ marginBottom: '0.25rem' }}>
+                      <div style={{ fontSize: '0.72rem', color: seriesColors.success, marginBottom: '0.15rem' }}>You</div>
+                      <div style={{ height: 8, background: 'var(--border)', borderRadius: 99 }}>
+                        <div className="disciplr-progress-bar" style={{ height: '100%', width: `${Math.min((item.you / scale) * 100, 100)}%`, background: seriesColors.success, borderRadius: 99 }} />
+                      </div>
                     </div>
+                    {/* Platform bar — only when a real value exists */}
+                    {hasPlatform && (
+                      <div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--muted)', marginBottom: '0.15rem' }}>Platform avg</div>
+                        <div style={{ height: 8, background: 'var(--border)', borderRadius: 99 }}>
+                          <div style={{ height: '100%', width: `${Math.min((item.platform! / scale) * 100, 100)}%`, background: 'var(--muted)', borderRadius: 99 }} />
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </Card>
         </div>
