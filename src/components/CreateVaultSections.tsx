@@ -15,6 +15,7 @@ import {
   hasExcessUsdcPrecision,
   parseUsdcInput,
 } from "../utils/usdcInput";
+import { usdcToStroops, sumStroops, stroopsToUsdc } from "../utils/allocation";
 import type {
   CreateVaultErrors,
   CreateVaultMilestoneInput,

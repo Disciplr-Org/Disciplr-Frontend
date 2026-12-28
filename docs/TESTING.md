@@ -249,6 +249,15 @@ engine-specific limitation, skip it narrowly with
 `test.skip(browserName === 'webkit', 'reason')` and a comment, instead of
 removing the whole project or spec from a browser.
 
+### Visual baseline workflow
+
+The visual workflow container is coupled to the resolved `@playwright/test`
+version in `pnpm-lock.yaml`. Keep the `mcr.microsoft.com/playwright:v<version>-jammy`
+image tag in `.github/workflows/visual.yml` synchronized. The
+`scripts/__tests__/playwrightImage.test.ts` unit test detects drift.
+
+Run the workflow manually with `update=true` to regenerate visual baselines.
+
 ## Design-System Jest Patterns
 
 The design-system package is tested separately because it runs token loaders and

@@ -631,8 +631,8 @@ export default function ValidationDetail() {
                 aria-describedby={writesBlocked ? WRITES_BLOCKED_HINT_ID : undefined}
                 className="w-full py-3 font-bold rounded transition disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{
-                  color: gateOpen ? 'var(--success-fg)' : 'var(--muted)',
-                  background: gateOpen && !approveLocked ? 'var(--success)' : 'var(--muted)',
+                  background: gateOpen && !approveLocked && !writesBlocked ? 'var(--success)' : 'var(--muted)',
+                  color: gateOpen ? 'var(--success-fg)' : 'var(--surface-raised)',
                   cursor: gateOpen && !isSubmitting && !approveLocked && !writesBlocked ? 'pointer' : 'not-allowed',
                   opacity: gateOpen && !isSubmitting && !approveLocked && !writesBlocked ? 1 : 0.5,
                 }}

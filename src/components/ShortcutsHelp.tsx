@@ -88,7 +88,7 @@ export function ShortcutsHelp({ shortcuts, isOpen: controlledIsOpen, onClose }: 
 
       <div className="px-6 py-4" id={descId}>
         {displayShortcuts.length === 0 ? (
-          <Text role="body" as="p" className="text-gray-500">
+          <Text role="body" as="p" className="text-[var(--muted)]">
             {t('shortcuts.empty')}
           </Text>
         ) : (

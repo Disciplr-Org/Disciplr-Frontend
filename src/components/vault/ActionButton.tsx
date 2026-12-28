@@ -1,11 +1,11 @@
 import { useT } from "../../i18n";
 import { formatVaultActionDenyReason } from "../../i18n/vaultDetail";
 import { Text } from "../Text";
+import type { VaultAction, VaultActionAuth } from "../../utils/vaultState";
 import {
   useWritesBlocked,
   WRITES_BLOCKED_HINT_ID,
 } from "../../hooks/useWritesBlocked";
-import type { VaultActionAuth } from "../../utils/vaultState";
 import "./vaultDetail.css";
 
 export interface ActionButtonProps {
@@ -25,6 +25,7 @@ export function ActionButton({
   disabled = false,
   onClick,
 }: ActionButtonProps) {
+  const t = useT();
   const { blocked } = useWritesBlocked();
   const isDisabled = !auth.allowed || disabled || blocked;
 

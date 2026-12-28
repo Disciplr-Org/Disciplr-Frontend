@@ -12,6 +12,7 @@ import { getAtRiskVaults } from "../utils/atRiskVaults";
 import * as dashboardUtils from "../utils/dashboard";
 import type { VaultPreview } from "../utils/dashboard";
 import { sanitizeActivity } from "../utils/dashboardValidation";
+import { computeMonthlySuccess } from "../utils/dashboardDerive";
 import { useT } from "../i18n";
 
 // ── Styles ────────────────────────────────────────────────────────────────────
@@ -125,6 +126,10 @@ export default function Dashboard() {
   const memoizedActivity = useMemo(
     () => dashboardUtils.processActivity(sanitizeActivity(activity)),
     [activity],
+  );
+  const monthlySuccess = useMemo(
+    () => computeMonthlySuccess(shownFullVaults),
+    [shownFullVaults],
   );
 
   if (!address) {
@@ -367,7 +372,7 @@ export default function Dashboard() {
             >
               {t("dashboard.successRate.lastSixMonths")}
             </Text>
-            <SuccessChart />
+            <SuccessChart data={monthlySuccess} />
           </div>
         </div>
       </div>

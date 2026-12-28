@@ -2,7 +2,6 @@ import { useT, type MessageKey } from "../i18n";
 import { useCallback, useMemo, useState } from "react";
 import type { WalletNetwork } from "../context/WalletContext";
 import { submitVaultAction } from "../services/vaultService";
-import { useConnectivityStore } from "../services/connectivity";
 import { APP_EXPECTED_NETWORK } from "../utils/networkMismatch";
 import {
   VAULT_ACTIONS,
@@ -67,8 +66,7 @@ export function useVaultActions(
   const t = useT();
   const [activeAction, setActiveAction] = useState<VaultAction | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const connectivityStatus = useConnectivityStore((state) => state.status);
+  const [actionError, setActionError] = useState<MessageKey | null>(null);
 
   const authResults = useMemo(() => {
     const results = {} as Record<VaultAction, VaultActionAuth>;
@@ -83,7 +81,7 @@ export function useVaultActions(
       });
     }
     return results;
-  }, [vault, walletAddress, walletNetwork, connectivityStatus, isApiMode()]);
+  }, [vault, walletAddress, walletNetwork]);
 
   const handleActionClick = useCallback(
     (action: VaultAction) => {

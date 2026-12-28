@@ -111,13 +111,24 @@ export function BatchActionBar({
         className="sticky bottom-4 mx-auto w-full max-w-2xl rounded-lg border px-4 py-3 shadow-lg flex items-center justify-between gap-4"
         style={{ background: 'var(--bg)', borderColor: 'var(--border)' }}
       >
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-0.5">
           <Text role="body" as="span" className="text-sm" style={{ color: 'var(--muted)' }}>
-            {selectedCount} selected
+            {t('verifier.batch.selected', { count: selectedCount })}
           </Text>
           {writesBlocked && (
             <Text role="caption" as="span" id={WRITES_BLOCKED_HINT_ID}>
               {writesBlockedReason}
+            </Text>
+          )}
+          {summary && (
+            <Text
+              role="body"
+              as="span"
+              data-testid="batch-summary"
+              className="text-xs font-medium"
+              style={{ color: 'var(--text)' }}
+            >
+              {summary}
             </Text>
           )}
         </div>
@@ -134,6 +145,7 @@ export function BatchActionBar({
           <button
             onClick={() => openBatch('approve')}
             disabled={actionsDisabled}
+            aria-label={t('verifier.batch.approve')}
             aria-describedby={writesBlocked ? WRITES_BLOCKED_HINT_ID : undefined}
             className="px-4 py-2 text-sm font-bold rounded transition disabled:opacity-40 disabled:cursor-not-allowed"
             style={{ background: 'var(--success)', color: 'var(--success-fg)' }}

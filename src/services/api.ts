@@ -209,6 +209,145 @@ export function isApiActivity(raw: unknown): raw is ApiActivity {
   return parseApiActivity(raw).ok;
 }
 
+/**
+ * Neutral label bucket for a timeline event. Unknown backend discriminators
+ * (`action` for audit rows, `type` for transactions) map to "unknown" so the
+ * card renders a neutral label instead of crashing.
+ */
+export type ApiTimelineEventLabel =
+  | "create"
+  | "validate"
+  | "release"
+  | "redirect"
+  | "cancel"
+  | "update"
+  | "unknown";
+
+/** A single validated entry of `GET /vaults/:id/timeline`. */
+export interface ApiTimelineEvent {
+  /** Stable render key derived from the event's own fields (never an index). */
+  id: string;
+  /** Whether the event came from an audit log row or a transaction row. */
+  kind: "audit" | "transaction";
+  /** Raw backend discriminator, kept for diagnostics-free neutral rendering. */
+  eventType: string;
+  /** Coarse label bucket used by the UI. */
+  label: ApiTimelineEventLabel;
+  /** ISO timestamp of the event. */
+  timestamp: string;
+  /** Best-effort actor: an address when the backend recorded one, else null. */
+  actor: string | null;
+  /** Transaction hash when the event is a transaction row, else null. */
+  txHash: string | null;
+  /** Raw amount string when present and finite, else null. */
+  amount: string | null;
+}
+
+const TIMELINE_LABEL_BY_RAW_TYPE: ReadonlyMap<string, ApiTimelineEventLabel> = new Map([
+  // Transaction rows (`data.type`).
+  ["create", "create"],
+  ["creation", "create"],
+  ["validate", "validate"],
+  ["validation", "validate"],
+  ["release", "release"],
+  ["redirect", "redirect"],
+  ["cancel", "cancel"],
+  ["cancelled", "cancel"],
+  // Audit rows (`data.action`).
+  ["vault.created", "create"],
+  ["vault.updated", "update"],
+  ["vault.cancelled", "cancel"],
+]);
+
+/**
+ * Maps a raw timeline discriminator (audit `action` or transaction `type`) to a
+ * label bucket. Unknown-but-well-formed strings map to "unknown"; missing or
+ * non-string values return null so the caller can report a parse issue.
+ */
+export function normalizeTimelineEventType(raw: unknown): ApiTimelineEventLabel | null {
+  if (typeof raw !== "string") return null;
+  const key = raw.trim().toLowerCase();
+  if (key.length === 0) return null;
+  return TIMELINE_LABEL_BY_RAW_TYPE.get(key) ?? "unknown";
+}
+
+function pickTimelineActor(data: Record<string, unknown>): string | null {
+  for (const key of ["verifier", "creator", "from_account", "actor_user_id"]) {
+    const value = data[key];
+    if (typeof value === "string" && value.trim().length > 0) return value;
+  }
+  return null;
+}
+
+/**
+ * Validates one raw timeline item `{ timestamp, data }` as returned by
+ * `GET /vaults/:id/timeline`. Mirrors parseApiActivity: structural failures
+ * produce issue codes (never raw payload values) and unknown event types are
+ * accepted with a neutral "unknown" label instead of being rejected.
+ */
+export function parseApiTimelineEvent(raw: unknown): ParseResult<ApiTimelineEvent> {
+  if (!isRecord(raw)) {
+    return { ok: false, issues: ["Timeline event must be an object."] };
+  }
+  const issues: string[] = [];
+  const data = isRecord(raw.data) ? raw.data : {};
+  if (raw.data !== undefined && raw.data !== null && !isRecord(raw.data)) {
+    issues.push("Timeline event data must be an object when present.");
+  }
+
+  const rawTimestamp = raw.timestamp ?? raw.createdAt ?? data.createdAt ?? data.created_at;
+  if (
+    typeof rawTimestamp !== "string" ||
+    rawTimestamp.trim().length === 0 ||
+    Number.isNaN(Date.parse(rawTimestamp))
+  ) {
+    issues.push("Timeline event timestamp must be a parseable date string.");
+  }
+
+  if (data.action !== undefined && typeof data.action !== "string") {
+    issues.push("Timeline event action must be a string when present.");
+  }
+  if (data.type !== undefined && typeof data.type !== "string") {
+    issues.push("Timeline event type must be a string when present.");
+  }
+  const label = normalizeTimelineEventType(data.action ?? data.type);
+  if (label === null) {
+    issues.push("Timeline event must carry an action or a type.");
+  }
+  if (data.tx_hash !== undefined && data.tx_hash !== null && typeof data.tx_hash !== "string") {
+    issues.push("Timeline event tx_hash must be a string when present.");
+  }
+  if (data.amount !== undefined && data.amount !== null && !isFiniteNumericValue(data.amount)) {
+    issues.push("Timeline event amount must be a finite numeric value when present.");
+  }
+
+  if (issues.length > 0) return { ok: false, issues };
+
+  const timestamp = rawTimestamp as string;
+  const eventType = String((data.action ?? data.type) as string);
+  const txHash =
+    typeof data.tx_hash === "string" && data.tx_hash.trim().length > 0 ? data.tx_hash : null;
+  return {
+    ok: true,
+    value: {
+      id: `${eventType}@${timestamp}${txHash ? `#${txHash}` : ""}`,
+      kind: data.action !== undefined ? "audit" : "transaction",
+      eventType,
+      label: label as ApiTimelineEventLabel,
+      timestamp,
+      actor: pickTimelineActor(data),
+      txHash,
+      amount: data.amount != null && isFiniteNumericValue(data.amount)
+        ? String(data.amount)
+        : null,
+    },
+  };
+}
+
+export function isApiTimelineEvent(raw: unknown): raw is ApiTimelineEvent {
+  return parseApiTimelineEvent(raw).ok;
+}
+
 export interface ApiVault {
   id: string; name?: string; creator: string; amount: string; status: string; startDate: string; endDate: string;
   verifier: string; successDestination: string; failureDestination: string; createdAt: string; updatedAt: string;
@@ -315,6 +454,7 @@ export class ApiError extends Error {
     public details: string[] = [],
     public serverError?: string,
     public attempts: number = 1,
+    public code?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -481,10 +621,11 @@ export async function fetchWithPolicy(
 export function classifyCreateError(err: unknown): "rejected" | "unknown" {
   if (
     err instanceof ApiError &&
-    err.status >= 400 &&
-    err.status < 500 &&
-    err.status !== 408 &&
-    err.status !== 429
+    (err.code === "IDEMPOTENCY_KEY_INVALID" ||
+      (err.status >= 400 &&
+        err.status < 500 &&
+        err.status !== 408 &&
+        err.status !== 429))
   ) {
     return "rejected";
   }
@@ -524,6 +665,124 @@ function recordApiFailureBreadcrumb(path: string, status: number, attempts: numb
     message: `api ${status === 0 ? "network-error" : status} ${endpoint}`,
     detail: { status, endpoint, attempts },
   });
+}
+
+let _warnedUnrecognisedBody = false;
+
+/**
+ * Unwraps `{ data: T }` envelope responses when the body is an object with
+ * exactly a `data` key; otherwise returns the bare body as-is.
+ */
+export function unwrapBody<T = unknown>(raw: unknown): T {
+  if (isRecord(raw)) {
+    const keys = Object.keys(raw);
+    if (keys.length === 1 && keys[0] === "data") {
+      return raw.data as T;
+    }
+    return raw as T;
+  }
+  if (Array.isArray(raw)) {
+    return raw as T;
+  }
+  if (!_warnedUnrecognisedBody && import.meta.env?.DEV) {
+    _warnedUnrecognisedBody = true;
+    logger.warn("unwrapBody: response has neither a data envelope nor a recognised body", {
+      type: raw === null ? "null" : typeof raw,
+    });
+  }
+  return raw as T;
+}
+
+function flattenDetailsRecord(record: Record<string, unknown>): string[] {
+  const result: string[] = [];
+  if ("formErrors" in record || "fieldErrors" in record) {
+    if (Array.isArray(record.formErrors)) {
+      for (const item of record.formErrors) {
+        if (typeof item === "string" && item.trim().length > 0) {
+          result.push(item);
+        }
+      }
+    }
+    if (isRecord(record.fieldErrors)) {
+      for (const [field, errs] of Object.entries(record.fieldErrors)) {
+        if (Array.isArray(errs)) {
+          for (const item of errs) {
+            if (typeof item === "string" && item.trim().length > 0) {
+              result.push(`${field}: ${item}`);
+            }
+          }
+        } else if (typeof errs === "string" && errs.trim().length > 0) {
+          result.push(`${field}: ${errs}`);
+        }
+      }
+    }
+    return result;
+  }
+
+  for (const [field, val] of Object.entries(record)) {
+    if (typeof val === "string" && val.trim().length > 0) {
+      result.push(`${field}: ${val}`);
+    } else if (Array.isArray(val)) {
+      for (const item of val) {
+        if (typeof item === "string" && item.trim().length > 0) {
+          result.push(`${field}: ${item}`);
+        }
+      }
+    }
+  }
+  return result;
+}
+
+export interface ParsedErrorBody {
+  code?: string;
+  message?: string;
+  details: string[];
+  serverError?: string;
+}
+
+/**
+ * Parses both legacy `{ error: string, details?: string[] }` and structured
+ * `{ error: { code, message }, details?: Record<string, string[]> }` error bodies.
+ */
+export function parseErrorBody(raw: unknown): ParsedErrorBody {
+  if (!isRecord(raw)) {
+    return { details: [] };
+  }
+
+  let code: string | undefined;
+  let message: string | undefined;
+  let serverError: string | undefined;
+
+  if (typeof raw.error === "string") {
+    serverError = raw.error;
+    message = raw.error;
+  } else if (isRecord(raw.error)) {
+    if (typeof raw.error.code === "string") {
+      code = raw.error.code;
+    }
+    if (typeof raw.error.message === "string") {
+      message = raw.error.message;
+    }
+    serverError = message ?? code;
+  }
+
+  if (!code && typeof raw.code === "string") {
+    code = raw.code;
+  }
+  if (!message && typeof raw.message === "string") {
+    message = raw.message;
+  }
+
+  let details: string[] = [];
+  if (Array.isArray(raw.details)) {
+    details = raw.details.filter(
+      (detail): detail is string => typeof detail === "string" && detail.trim().length > 0,
+    );
+  } else if (isRecord(raw.details)) {
+    details = flattenDetailsRecord(raw.details);
+  }
+
+  return { code, message, details, serverError };
 }
 
 async function request<T>(
@@ -616,10 +875,8 @@ async function request<T>(
     }
   }
 
-  const rawBody: unknown = await res.json().catch(() => ({}));
-  const body = isRecord(rawBody)
-    ? (rawBody as { error?: unknown; details?: unknown; data?: T })
-    : {};
+  // An empty body (for example a 204 reply) stays undefined instead of looking like an empty object.
+  const rawBody: unknown = await res.json().catch(() => undefined);
   if (!res.ok) {
     if (res.status === 401) {
       clearTokens();
@@ -628,12 +885,12 @@ async function request<T>(
       useConnectivityStore.getState().reportApiFailure(res.status);
     }
     recordApiFailureBreadcrumb(path, res.status, attempts);
-    const serverError = typeof body.error === "string" ? body.error : undefined;
-    const details = Array.isArray(body.details)
-      ? body.details.filter((detail): detail is string => typeof detail === "string")
-      : [];
+    const parsedError = parseErrorBody(rawBody);
+    const serverError = parsedError.serverError;
+    const details = parsedError.details;
     const rawMessage =
-      [serverError, ...details].filter(Boolean).join(": ") || `HTTP ${res.status}`;
+      [parsedError.message ?? serverError, ...details].filter(Boolean).join(": ") ||
+      `HTTP ${res.status}`;
     const message =
       res.status === 400 && isWrongNetworkResponse(serverError, rawMessage)
         ? getNetworkMismatchMessage(getSession().network, APP_EXPECTED_NETWORK)
@@ -644,9 +901,11 @@ async function request<T>(
       details,
       serverError,
       attempts,
+      parsedError.code,
     );
   }
-  return (responseMode === "body" ? rawBody : body.data) as T;
+  if (rawBody === undefined) return (responseMode === "body" ? {} : undefined) as T;
+  return (responseMode === "body" ? rawBody : unwrapBody<T>(rawBody)) as T;
 }
 
 export type ServerExportStatus =
@@ -761,7 +1020,7 @@ export async function apiDownloadExport(jobId: string, signal?: AbortSignal): Pr
 
 export function apiRequest<T>(
   path: string,
-  init?: RequestInit & { timeoutMs?: number },
+  init?: RequestInit & { timeoutMs?: number; responseMode?: "data" | "body" },
 ): Promise<T> {
   return request<T>(path, init);
 }
@@ -955,6 +1214,57 @@ export async function apiGetVault(id: string): Promise<Vault | undefined> {
     if (e instanceof ApiError && e.status === 404) return undefined;
     throw e;
   }
+}
+
+/**
+ * Authoritative event list for a vault: `GET /vaults/:id/timeline` returning
+ * `{ timeline: [{ timestamp, data }] }` (audit rows and transaction rows,
+ * chronologically ascending). Malformed entries are dropped with a warning
+ * that carries only the index and the issue codes — never the raw payload.
+ */
+export async function apiGetVaultTimeline(
+  id: string,
+  signal?: AbortSignal,
+): Promise<ApiTimelineEvent[]> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = `/vaults/${encodeURIComponent(id)}/timeline`;
+  const raw = await request<unknown>(endpoint, {
+    responseMode: "body",
+    ...(signal ? { signal } : {}),
+  });
+
+  let rows: unknown[] | undefined;
+  if (Array.isArray(raw)) {
+    rows = raw;
+  } else if (isRecord(raw)) {
+    if (Array.isArray(raw.timeline)) rows = raw.timeline;
+    else if (isRecord(raw.data)) {
+      const inner = raw.data;
+      if (Array.isArray(inner.timeline)) rows = inner.timeline;
+      else if (Array.isArray(inner)) rows = inner;
+    }
+  }
+  if (!rows) {
+    throw invalidResponseError(endpoint, ["Expected a vault timeline list."]);
+  }
+
+  const events: ApiTimelineEvent[] = [];
+  rows.forEach((item, index) => {
+    const parsed = parseApiTimelineEvent(item);
+    if (!parsed.ok) {
+      logger.warn("Dropping invalid timeline event from API response", {
+        endpoint,
+        index,
+        issues: parsed.issues,
+      });
+      return;
+    }
+    events.push(parsed.value);
+  });
+
+  // Defensive: guarantee chronological (oldest-first) order for rendering.
+  events.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+  return events;
 }
 
 export async function apiCreateVault(input: {

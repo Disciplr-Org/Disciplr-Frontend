@@ -5,6 +5,7 @@ import Transactions from '../Transactions';
 import { listAllActivity, type VaultActivityRecord } from '../../services/vaultService';
 import { useConnectivityStore } from '../../services/connectivity';
 import { downloadCsv, toCsv } from '../../utils/csv';
+import { LocaleProvider } from '../../i18n';
 
 vi.mock('../../services/vaultService', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/vaultService')>();
@@ -315,5 +316,22 @@ describe('Transactions page', () => {
       expect(screen.getByText('Recovered Vault')).toBeInTheDocument();
     });
     expect(mockListAllActivity).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders Spanish heading and translated type label under es locale', async () => {
+    mockListAllActivity.mockResolvedValueOnce([
+      makeRecord({ id: 'es-1', type: 'create', vault: 'Bóveda Alfa', status: 'confirmed' }),
+    ]);
+
+    render(
+      <LocaleProvider initialLocale="es">
+        <MemoryRouter initialEntries={['/transactions']}>
+          <Transactions />
+        </MemoryRouter>
+      </LocaleProvider>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Transacciones' })).toBeInTheDocument();
+    expect(await screen.findByRole('cell', { name: 'Bóveda creada' })).toBeInTheDocument();
   });
 });

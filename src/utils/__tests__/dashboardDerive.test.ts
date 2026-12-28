@@ -5,6 +5,7 @@ import {
   deriveDeadlines,
   mergeUserVaults,
   sortActiveFirst,
+  computeMonthlySuccess,
 } from "../dashboardDerive";
 
 const vault = (over: Partial<Vault> & { id: string }): Vault =>
@@ -91,6 +92,26 @@ describe("deriveDeadlines", () => {
       1,
     );
     expect(out).toHaveLength(1);
+  });
+});
+
+describe("computeMonthlySuccess", () => {
+  it("computes success from completed versus failed or cancelled vaults", () => {
+    const now = new Date(2026, 5, 15);
+    const out = computeMonthlySuccess([
+      vault({ id: "1", status: "completed", deadline: "2026-03-10T00:00:00Z" }),
+      vault({ id: "2", status: "completed", deadline: "2026-03-11T00:00:00Z" }),
+      vault({ id: "3", status: "failed", deadline: "2026-03-12T00:00:00Z" }),
+    ], now, 6);
+    const march = out.find((item) => item.month.startsWith("Mar"));
+    expect(march).toMatchObject({ rate: 67, total: 3 });
+  });
+
+  it("labels months with no settlements and handles empty input", () => {
+    const now = new Date(2026, 5, 15);
+    const out = computeMonthlySuccess([], now, 6);
+    expect(out).toHaveLength(6);
+    expect(out.every((item) => item.rate === null && item.total === 0)).toBe(true);
   });
 });
 

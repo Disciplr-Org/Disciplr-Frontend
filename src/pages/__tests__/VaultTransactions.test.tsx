@@ -226,7 +226,7 @@ describe('VaultTransactions Page', () => {
       expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Alpha Vault Transactions');
     });
 
-    expect(screen.getByText('Unknown Transaction')).toBeInTheDocument();
+    expect(screen.getByText('Unknown activity')).toBeInTheDocument();
     expect(screen.queryByTestId('vault-tx-tx-unknown')).toBeInTheDocument();
   });
 
@@ -560,7 +560,7 @@ describe('VaultTransactions CSV export', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }));
 
-    const status = await screen.findByText('Exported 3 transactions');
+    const status = await screen.findByText('Exported 3 transactions.');
     expect(status).toBeInTheDocument();
     expect(status).toHaveAttribute('aria-live', 'polite');
   });
