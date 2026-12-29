@@ -156,8 +156,7 @@ export function toSafePreviews(loaded: Vault[]): VaultPreview[] {
       safe.push(preview);
     } else {
       logger.warn("[Dashboard] dropped invalid vault preview", {
-        id: v.id,
-        reason: result.reason,
+        code: "invalid_response" satisfies VaultLoadFailureCode,
       });
     }
   }

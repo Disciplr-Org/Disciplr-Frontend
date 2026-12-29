@@ -14,6 +14,7 @@ import {
   sortActiveFirst,
 } from "../utils/dashboardDerive";
 import {
+  readVaultList,
   toSafePreviews,
   type AcceptedVault,
   type VaultLoadFailureCode,
@@ -54,7 +55,7 @@ export function useDashboardData(address: string | null): DashboardDataState {
   const [activity, setActivity] = useState<Activity[]>(NO_ACTIVITY);
   const [deadlines, setDeadlines] = useState<Deadline[]>(NO_DEADLINES);
   const [stats, setStats] = useState<ApiStats | null>(null);
-  const rejectedCount = 0;
+  const [rejectedCount, setRejectedCount] = useState(0);
   // `loadedFor` records which wallet the data on screen belongs to, so data for
   // a previous wallet is never rendered after a switch (see isCurrent below).
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
@@ -75,6 +76,7 @@ export function useDashboardData(address: string | null): DashboardDataState {
     setActivity(NO_ACTIVITY);
     setDeadlines(NO_DEADLINES);
     setStats(null);
+    setRejectedCount(0);
 
     (async () => {
       // The API has no ?verifier= yet: fetch creator-scoped vaults plus the full
@@ -84,19 +86,57 @@ export function useDashboardData(address: string | null): DashboardDataState {
         listVaults(),
         getStats({ creator: address }).catch(() => null),
       ]);
-      const mine = mergeUserVaults(created, all, address);
-      const txs = await listTransactionsForVaults(mine).catch(() => []);
-      return { mine, txs, creatorStats };
+      const mine: unknown =
+        Array.isArray(created) && Array.isArray(all)
+          ? mergeUserVaults(created, all, address)
+          : null;
+      const parsed = readVaultList(mine);
+      const txs = parsed.unusable
+        ? []
+        : await listTransactionsForVaults(parsed.accepted).catch(() => []);
+      return { parsed, txs, creatorStats };
     })()
-      .then(({ mine, txs, creatorStats }) => {
+      .then(({ parsed, txs, creatorStats }) => {
         if (cancelled) return;
-        const safePreviews = sortActiveFirst(toSafePreviews(mine));
-        setFullVaults(mine as AcceptedVault[]);
+        const rawPreviews = toSafePreviews(parsed.accepted);
+        const safePreviews = sortActiveFirst(rawPreviews);
+        const droppedPreviews = parsed.accepted.length - rawPreviews.length;
+        const totalRejected = parsed.rejected + droppedPreviews;
+
+        if (
+          parsed.unusable ||
+          (parsed.accepted.length > 0 && safePreviews.length === 0)
+        ) {
+          logger.error("[dashboard] vault_load_failed", {
+            code: "invalid_response" satisfies VaultLoadFailureCode,
+            attempt: retryCount + 1,
+          });
+          setLoadedFor(address);
+          setVaultStatus("error");
+          return;
+        }
+
+        if (totalRejected > 0) {
+          logger.warn("[dashboard] vaults_rejected", {
+            code: "invalid_response" satisfies VaultLoadFailureCode,
+          });
+        }
+
+        const safeAccepted =
+          droppedPreviews === 0
+            ? parsed.accepted
+            : (() => {
+                const safeIds = new Set(rawPreviews.map((p) => p.id));
+                return parsed.accepted.filter((v) => safeIds.has(v.id));
+              })();
+
+        setFullVaults(safeAccepted);
         setVaults(safePreviews);
         setStats(creatorStats);
+        setRejectedCount(totalRejected);
         // Fixtures are used for offline mode only.
-        setActivity(isApiEnabled() ? deriveActivity(txs, mine) : ACTIVITY);
-        setDeadlines(isApiEnabled() ? deriveDeadlines(mine) : DEADLINES);
+        setActivity(isApiEnabled() ? deriveActivity(txs, safeAccepted) : ACTIVITY);
+        setDeadlines(isApiEnabled() ? deriveDeadlines(safeAccepted) : DEADLINES);
         setLoadedFor(address);
         setVaultStatus(safePreviews.length === 0 ? "empty" : "data");
       })

@@ -126,4 +126,45 @@ describe("Dashboard (live)", () => {
     await waitFor(() => expect(getStats).toHaveBeenCalledTimes(2));
     expect(listVaults.mock.calls.length).toBe(listCallsBefore);
   });
+
+  it("renders the unverified-count status text when one vault is malformed", async () => {
+    const valid = mk("1", "Alpha vault", "A");
+    const malformed = { ...mk("bad-1", "Broken vault", "A"), amount: "abc" } as unknown as Vault;
+    listVaults.mockImplementation(async (filter?: { creator?: string }) =>
+      filter?.creator === "A" ? [valid, malformed] : [valid, malformed],
+    );
+
+    mockAddress = "A";
+    render(ui());
+
+    await waitFor(() =>
+      expect(screen.getAllByText("Alpha vault").length).toBeGreaterThan(0),
+    );
+    expect(screen.queryByText("Broken vault")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe(
+      "1 vault could not be verified and is not shown.",
+    );
+  });
+
+  it("renders the retryable error alert instead of empty state when all vaults are malformed", async () => {
+    const malformed = { ...mk("bad-1", "Broken vault", "A"), amount: "abc" } as unknown as Vault;
+    listVaults.mockImplementation(async () => [malformed]);
+
+    mockAddress = "A";
+    render(ui());
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(screen.getByRole("alert").textContent).toMatch(/failed to load vaults/i);
+    expect(screen.getByRole("button", { name: /retry/i })).toBeTruthy();
+    expect(screen.queryByText("No vaults yet")).toBeNull();
+
+    const valid = mk("1", "Alpha vault", "A");
+    listVaults.mockImplementation(async () => [valid]);
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+
+    await waitFor(() =>
+      expect(screen.getAllByText("Alpha vault").length).toBeGreaterThan(0),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

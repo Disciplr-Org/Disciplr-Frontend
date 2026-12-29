@@ -1,5 +1,7 @@
-import { describe, it, expect } from "vitest";
-import { isRecord, readVaultEntry, readVaultList } from "../dashboardParse";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import type { Vault } from "../../types/vault";
+import { isRecord, readVaultEntry, readVaultList, toSafePreviews } from "../dashboardParse";
+import { logger } from "../logger";
 
 const validEntry = (overrides: Record<string, unknown> = {}) => ({
   id: "v-1",
@@ -150,6 +152,27 @@ describe("dashboardParse", () => {
       expect(res.accepted[1].id).toBe("unique");
       expect(res.rejected).toBe(1);
       expect(res.unusable).toBe(false);
+    });
+  });
+
+  describe("toSafePreviews", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("drops invalid previews and logs only a stable failure code without vault ids", () => {
+      const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      const valid = validEntry({ id: "v-good" }) as unknown as Vault;
+      const bad = validEntry({ id: "secret-vault-id", amount: -5 }) as unknown as Vault;
+
+      const previews = toSafePreviews([valid, bad]);
+
+      expect(previews).toHaveLength(1);
+      expect(previews[0].id).toBe("v-good");
+      expect(warnSpy).toHaveBeenCalledWith("[Dashboard] dropped invalid vault preview", {
+        code: "invalid_response",
+      });
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain("secret-vault-id");
     });
   });
 });

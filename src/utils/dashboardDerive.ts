@@ -82,10 +82,19 @@ export function mergeUserVaults(
 ): Vault[] {
   const seen = new Set<string>();
   const out: Vault[] = [];
-  const verified = all.filter((v) => v.verifierAddress === address);
+  const verified = all.filter(
+    (v) => v != null && typeof v === "object" && v.verifierAddress === address,
+  );
   for (const v of [...created, ...verified]) {
-    if (seen.has(v.id)) continue;
-    seen.add(v.id);
+    if (
+      v != null &&
+      typeof v === "object" &&
+      typeof v.id === "string" &&
+      v.id.length > 0
+    ) {
+      if (seen.has(v.id)) continue;
+      seen.add(v.id);
+    }
     out.push(v);
   }
   return out;
