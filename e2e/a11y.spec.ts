@@ -90,5 +90,36 @@ for (const theme of THEMES) {
         ).toEqual([])
       })
     }
+
+    test(`Notifications (/notifications) with filter panel open has no serious or critical violations`, async ({
+      page,
+    }, testInfo) => {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+      await page.addInitScript((t) => {
+        window.localStorage.setItem('disciplr-theme', t)
+      }, theme)
+
+      await gotoStable(page, '/notifications')
+      await page.getByRole('button', { name: /filter notifications/i }).click()
+      await expect(page.getByLabel(/filter by read status/i)).toBeVisible()
+
+      const results = await new AxeBuilder({ page }).analyze()
+
+      const failing = results.violations.filter(
+        (v) => v.impact != null && FAILING_IMPACTS.has(v.impact),
+      )
+
+      if (results.violations.length > 0) {
+        await testInfo.attach(`axe-violations-notifications-filter-${theme}`, {
+          body: formatViolationSummary(results.violations),
+          contentType: 'text/plain',
+        })
+      }
+
+      expect(
+        failing,
+        `Found ${failing.length} serious/critical a11y violation(s) on /notifications with filter panel open (${theme}):\n\n${formatViolationSummary(failing)}`,
+      ).toEqual([])
+    })
   })
 }

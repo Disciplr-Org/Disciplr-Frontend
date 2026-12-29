@@ -14,13 +14,20 @@ test.describe('Notifications filtering and clear-all journey', () => {
     await expect(filterButton).toBeVisible();
     await filterButton.click();
 
-    const readStatusSelect = page.getByRole('combobox', { name: /filter by read status/i });
+    const readStatusSelect = page.getByLabel(/filter by read status/i);
+    const categorySelect = page.getByLabel(/filter by category/i);
     await expect(readStatusSelect).toBeVisible();
+    await expect(categorySelect).toBeVisible();
     await readStatusSelect.selectOption('0');
 
     // Live status region reflects active unread filter
     const liveStatus = page.getByRole('status').filter({ hasText: /Active filters: status unread/i });
     await expect(liveStatus).toHaveCount(1);
+
+    // Escape closes the filter panel and returns focus to the Filter button
+    await page.keyboard.press('Escape');
+    await expect(readStatusSelect).not.toBeVisible();
+    await expect(filterButton).toBeFocused();
 
     // Clear all notifications via confirmation modal
     await page.getByRole('button', { name: /^clear all$/i }).click();

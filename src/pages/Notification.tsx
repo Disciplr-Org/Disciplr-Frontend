@@ -93,41 +93,31 @@ export default function Notification() {
     }
   }, [currentPage, pagination.pageCount]);
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const filterContainerRef = useRef<HTMLDivElement | null>(null);
   const filterButtonRef = useRef<HTMLButtonElement | null>(null);
   const filterPanelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    if (!isFilterOpen) return;
+
     const handleClickOutside = (event: MouseEvent) => {
       if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
+        filterContainerRef.current &&
+        !filterContainerRef.current.contains(event.target as Node)
       ) {
-        setIsFilterOpen((open) => {
-          if (open) {
-            // Restore focus to filter button if focus is currently inside the filter panel
-            if (filterPanelRef.current?.contains(document.activeElement)) {
-              filterButtonRef.current?.focus();
-            }
-            return false;
-          }
-          return open;
-        });
+        // Restore focus to filter button if focus is currently inside the filter panel
+        if (filterPanelRef.current?.contains(document.activeElement)) {
+          filterButtonRef.current?.focus();
+        }
+        setIsFilterOpen(false);
       }
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setIsFilterOpen((open) => {
-          if (open) {
-            // Restore focus to filter button if focus is currently inside the filter panel
-            if (filterPanelRef.current?.contains(document.activeElement)) {
-              filterButtonRef.current?.focus();
-            }
-            return false;
-          }
-          return open;
-        });
+        event.preventDefault();
+        setIsFilterOpen(false);
+        filterButtonRef.current?.focus();
       }
     };
 
@@ -137,7 +127,7 @@ export default function Notification() {
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, []);
+  }, [isFilterOpen]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -211,11 +201,11 @@ export default function Notification() {
   return (
     <>
       {actionError && (
-        <div role="alert" className="text-sm text-red-600 mb-2">
+        <div role="alert" className="text-sm text-[var(--danger-text)] mb-2">
           {actionError}
         </div>
       )}
-      <div ref={containerRef} className="flex justify-between items-center">
+      <div className="flex justify-between items-center">
         <div className="text-xl font-bold">Notification Page </div>
         <div className="flex gap-5 items-center justify-center">
           <div className="relative">
@@ -234,8 +224,9 @@ export default function Notification() {
             </Link>
           </div>
 
-          <div className="relative">
+          <div ref={filterContainerRef} className="relative">
             <button
+              type="button"
               ref={filterButtonRef}
               aria-label="Filter notifications"
               aria-expanded={isFilterOpen}
@@ -253,46 +244,68 @@ export default function Notification() {
             <AnimatePresence>
               {isFilterOpen && (
                 <motion.div
+                  id="notification-filter-panel"
                   ref={filterPanelRef}
                   initial={prefersReducedMotion ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: -10, scale: 0.95 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={prefersReducedMotion ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: -10, scale: 0.95 }}
                   transition={activeTransition} // <-- Assign the guarded duration here
-                  className="absolute w-[300px] h-[200px] translate-x-[-100%] bg-white text-black px-3 py-2 rounded-md"
-                  style={{ zIndex: 'var(--z-index-drawer)' }}
+                  className="absolute right-0 top-full mt-2 w-[280px] rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] p-4"
+                  style={{
+                    zIndex: "var(--z-index-drawer)",
+                    boxShadow: "var(--shadow-level-3)",
+                  }}
                 >
-                  <h2>Filter By : </h2>
-                  <div className="flex justify-between">
-                    <select
-                      onChange={(e) => {
-                        setCurrentFilterReadSeletion(e.target.value);
-                      }}
-                      value={currentFilterReadSeletion}
-                      name="filter_by_read"
-                      id="read"
-                      aria-label="Filter by read status"
-                    >
-                      <option value="all">All</option>
-                      <option value="0">Unread</option>
-                      <option value="1">Read</option>
-                    </select>
-                    <select
-                      onChange={(e) => {
-                        setCurrentFilterTypeSeletion(e.target.value);
-                      }}
-                      value={currentFilterTypeSeletion}
-                      name="filter_by_type"
-                      id="type"
-                      aria-label="Filter by category"
-                    >
-                      <option value="all">All</option>
-                      <option value="vault">Vault</option>
-                      <option value="funds">Funds</option>
-                      <option value="verification">Verification</option>
-                      <option value="milestone">Milestone</option>
-                      <option value="system">System</option>
-                    </select>
-                  </div>
+                  <fieldset className="border-0 p-0 m-0 flex flex-col gap-3">
+                    <legend className="text-sm font-semibold text-[var(--text)] mb-2">
+                      Filter by
+                    </legend>
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor="read"
+                        className="text-xs font-medium text-[var(--text)]"
+                      >
+                        Filter by read status
+                      </label>
+                      <select
+                        onChange={(e) => {
+                          setCurrentFilterReadSeletion(e.target.value);
+                        }}
+                        value={currentFilterReadSeletion}
+                        name="filter_by_read"
+                        id="read"
+                        className="w-full rounded border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-2 py-1.5 text-sm"
+                      >
+                        <option value="all">All</option>
+                        <option value="0">Unread</option>
+                        <option value="1">Read</option>
+                      </select>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor="type"
+                        className="text-xs font-medium text-[var(--text)]"
+                      >
+                        Filter by category
+                      </label>
+                      <select
+                        onChange={(e) => {
+                          setCurrentFilterTypeSeletion(e.target.value);
+                        }}
+                        value={currentFilterTypeSeletion}
+                        name="filter_by_type"
+                        id="type"
+                        className="w-full rounded border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] px-2 py-1.5 text-sm"
+                      >
+                        <option value="all">All</option>
+                        <option value="vault">Vault</option>
+                        <option value="funds">Funds</option>
+                        <option value="verification">Verification</option>
+                        <option value="milestone">Milestone</option>
+                        <option value="system">System</option>
+                      </select>
+                    </div>
+                  </fieldset>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -308,8 +321,9 @@ export default function Notification() {
           )}
           {notifications.length > 0 && (
             <button
+              type="button"
               onClick={() => setShowClearModal(true)}
-              className="bg-red-700 px-3 py-2 rounded-md text-white text-sm"
+              className="bg-[var(--danger)] px-3 py-2 rounded-md text-[var(--danger-fg)] text-sm"
             >
               Clear all
             </button>
@@ -328,7 +342,7 @@ export default function Notification() {
             aria-label="Notification page size"
             value={pageSize}
             onChange={(e) => handlePageSizeChange(Number(e.target.value))}
-            className="border border-gray-300 rounded px-2 py-1 text-sm bg-white text-black"
+            className="border border-[var(--border)] rounded px-2 py-1 text-sm bg-[var(--surface)] text-[var(--text)]"
           >
             {NOTIFICATION_PAGE_SIZE_OPTIONS.map((size) => (
               <option key={size} value={size}>
@@ -370,8 +384,9 @@ export default function Notification() {
                       />
                     </div>
                     <button
+                      type="button"
                       onClick={() => handleDismiss(items.id)}
-                      className="mt-2 p-1 text-gray-400 hover:text-red-500 transition-colors rounded-full hover:bg-gray-100"
+                      className="mt-2 p-1 text-[var(--muted)] hover:text-[var(--danger-text)] transition-colors rounded-full hover:bg-[var(--hover)]"
                       aria-label={`Dismiss notification ${items.id}`}
                     >
                       <X size={16} />

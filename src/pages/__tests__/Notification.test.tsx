@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Notification from "../Notification";
@@ -168,5 +168,139 @@ describe("Notification Page - Page Size and Pagination", () => {
     // UI still updates to 10 items
     expect(select).toHaveValue("10");
     expect(screen.getAllByText(/^Notification \d+$/)).toHaveLength(10);
+  });
+});
+
+describe("Notification Page - Filter Panel Accessibility and Design Tokens", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    useNotification.setState({
+      notification: [
+        {
+          id: "ntf_unread_vault",
+          type: "vault",
+          isUrgent: false,
+          title: "Unread Vault Alert",
+          message: "Vault needs attention",
+          timestamp: new Date(2026, 0, 1, 12, 0, 2).toISOString(),
+          isRead: false,
+          category: "vault",
+        },
+        {
+          id: "ntf_read_funds",
+          type: "funds",
+          isUrgent: false,
+          title: "Read Funds Notice",
+          message: "Funds deposited",
+          timestamp: new Date(2026, 0, 1, 12, 0, 1).toISOString(),
+          isRead: true,
+          category: "funds",
+        },
+      ],
+    });
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("renders visible labels tied to each filter select inside a semantic group and updates live status", async () => {
+    renderNotificationPage();
+
+    const filterButton = screen.getByRole("button", { name: /filter notifications/i });
+    expect(filterButton).toHaveAttribute("aria-expanded", "false");
+    expect(filterButton).toHaveAttribute("aria-controls", "notification-filter-panel");
+
+    fireEvent.click(filterButton);
+    expect(filterButton).toHaveAttribute("aria-expanded", "true");
+
+    const filterGroup = screen.getByRole("group", { name: /filter by/i });
+    expect(filterGroup).toBeInTheDocument();
+
+    const readSelect = screen.getByLabelText(/filter by read status/i);
+    const categorySelect = screen.getByLabelText(/filter by category/i);
+
+    expect(readSelect).toHaveAttribute("id", "read");
+    expect(categorySelect).toHaveAttribute("id", "type");
+    expect(readSelect).not.toHaveAttribute("aria-label");
+    expect(categorySelect).not.toHaveAttribute("aria-label");
+    expect(filterGroup).toContainElement(readSelect);
+    expect(filterGroup).toContainElement(categorySelect);
+
+    const readLabel = document.querySelector('label[for="read"]');
+    const categoryLabel = document.querySelector('label[for="type"]');
+    expect(readLabel).toBeInTheDocument();
+    expect(categoryLabel).toBeInTheDocument();
+    expect(readLabel).not.toHaveClass("sr-only");
+    expect(categoryLabel).not.toHaveClass("sr-only");
+    await waitFor(() => {
+      expect(readLabel).toBeVisible();
+      expect(categoryLabel).toBeVisible();
+    });
+
+    fireEvent.change(readSelect, { target: { value: "0" } });
+    fireEvent.change(categorySelect, { target: { value: "vault" } });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /Active filters: status unread, category vault\./i,
+    );
+  });
+
+  it("closes the filter panel on Escape and returns focus to the Filter button", async () => {
+    renderNotificationPage();
+
+    const filterButton = screen.getByRole("button", { name: /filter notifications/i });
+    fireEvent.click(filterButton);
+
+    const readSelect = screen.getByLabelText(/filter by read status/i);
+    readSelect.focus();
+    expect(document.activeElement).toBe(readSelect);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(filterButton).toHaveAttribute("aria-expanded", "false");
+    expect(document.activeElement).toBe(filterButton);
+    await waitFor(() => {
+      expect(screen.queryByLabelText(/filter by read status/i)).not.toBeInTheDocument();
+    });
+  });
+
+  it("returns focus to the Filter button on Escape even when focus is outside the panel", async () => {
+    renderNotificationPage();
+
+    const filterButton = screen.getByRole("button", { name: /filter notifications/i });
+    fireEvent.click(filterButton);
+    expect(screen.getByLabelText(/filter by read status/i)).toBeInTheDocument();
+
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(filterButton).toHaveAttribute("aria-expanded", "false");
+    expect(document.activeElement).toBe(filterButton);
+    await waitFor(() => {
+      expect(screen.queryByLabelText(/filter by read status/i)).not.toBeInTheDocument();
+    });
+  });
+
+  it("uses design tokens instead of hard-coded light or gray utility classes", () => {
+    const { container } = renderNotificationPage();
+    fireEvent.click(screen.getByRole("button", { name: /filter notifications/i }));
+
+    const panel = document.getElementById("notification-filter-panel");
+    expect(panel).toBeInTheDocument();
+    expect(panel?.className).toContain("bg-[var(--surface)]");
+    expect(panel?.className).toContain("text-[var(--text)]");
+    expect(panel?.className).toContain("border-[var(--border)]");
+
+    const pageSizeSelect = screen.getByLabelText(/page size/i);
+    expect(pageSizeSelect.className).toContain("bg-[var(--surface)]");
+    expect(pageSizeSelect.className).toContain("text-[var(--text)]");
+    expect(pageSizeSelect.className).toContain("border-[var(--border)]");
+
+    const allClassNames = Array.from(container.querySelectorAll("[class]"))
+      .map((el) => el.getAttribute("class") ?? "")
+      .join(" ");
+    expect(allClassNames).not.toMatch(/\b(bg-white|text-black|(?:hover:)?(?:bg|text|border)-gray-\d+)\b/);
   });
 });
