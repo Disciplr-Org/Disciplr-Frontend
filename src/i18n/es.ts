@@ -145,6 +145,9 @@ export const es: PartialMessageCatalog = {
   'dashboard.summary.pendingMilestones': 'Hitos Pendientes',
   'dashboard.summary.completionRate': 'Tasa de Cumplimiento',
   'dashboard.summary.allTime': 'histórico',
+  'dashboard.summary.statsError':
+    'No se pudieron cargar las estadísticas resumidas. Se muestran los totales calculados a partir de las bóvedas cargadas.',
+  'dashboard.summary.statsRetry': 'Reintentar',
   'dashboard.actions.createVault': '+ Crear Bóveda',
   'dashboard.actions.viewAllVaults': 'Ver todas las bóvedas',
   'dashboard.actions.verifyMilestone': 'Verificar hito',

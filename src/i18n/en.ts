@@ -148,6 +148,9 @@ export const en = {
   'dashboard.summary.pendingMilestones': 'Pending Milestones',
   'dashboard.summary.completionRate': 'Completion Rate',
   'dashboard.summary.allTime': 'all time',
+  'dashboard.summary.statsError':
+    'Failed to load summary stats. Showing totals computed from loaded vaults.',
+  'dashboard.summary.statsRetry': 'Retry',
   'dashboard.actions.createVault': '+ Create Vault',
   'dashboard.actions.viewAllVaults': 'View All Vaults',
   'dashboard.actions.verifyMilestone': 'Verify Milestone',

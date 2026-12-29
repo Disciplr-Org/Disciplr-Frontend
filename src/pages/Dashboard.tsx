@@ -96,7 +96,13 @@ function AtRiskSection({ vaults }: { vaults: VaultPreview[] }) {
 export default function Dashboard() {
   const t = useT();
   const { address, connect } = useWallet();
-  const { status: viewStatus, data, retry: retryVaults } = useDashboardData(address);
+  const {
+    status: viewStatus,
+    statsError,
+    data,
+    retry: retryVaults,
+    retryStats,
+  } = useDashboardData(address);
   const {
     vaults: shownVaults,
     fullVaults: shownFullVaults,
@@ -173,6 +179,44 @@ export default function Dashboard() {
       </div>
 
       {/* ── Summary Cards ── */}
+      {statsError && (
+        <div
+          role="alert"
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "0.75rem",
+            padding: "0.75rem 1rem",
+            marginBottom: "1rem",
+            background: "var(--danger-transparent)",
+            border: "1px solid var(--danger)",
+            borderRadius: "var(--radius)",
+            color: "var(--text)",
+          }}
+        >
+          <Text role="caption" as="span" style={{ color: "var(--danger)" }}>
+            {t("dashboard.summary.statsError")}
+          </Text>
+          <button
+            type="button"
+            onClick={retryStats}
+            style={{
+              background: "var(--surface)",
+              color: "var(--text)",
+              border: "1px solid var(--border)",
+              borderRadius: "var(--radius)",
+              padding: "0.35rem 0.75rem",
+              fontSize: 13,
+              fontWeight: 500,
+              cursor: "pointer",
+            }}
+          >
+            {t("dashboard.summary.statsRetry")}
+          </button>
+        </div>
+      )}
       <div
         style={{
           display: "grid",

@@ -27,6 +27,7 @@ export interface DashboardDataState {
   status: DashboardVaultStatus;
   loading: boolean;
   error: boolean;
+  statsError: boolean;
   data: {
     vaults: VaultPreview[];
     fullVaults: AcceptedVault[];
@@ -36,6 +37,7 @@ export interface DashboardDataState {
     rejectedCount: number;
   };
   retry: () => void;
+  retryStats: () => void;
 }
 
 /** Stable empty identities so render-time gating never invalidates memos. */
@@ -60,6 +62,9 @@ export function useDashboardData(address: string | null): DashboardDataState {
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [vaultStatus, setVaultStatus] = useState<DashboardVaultStatus>("loading");
   const [retryCount, setRetryCount] = useState(0);
+  const [statsLoadedFor, setStatsLoadedFor] = useState<string | null>(null);
+  const [statsFailed, setStatsFailed] = useState(false);
+  const [statsRetryCount, setStatsRetryCount] = useState(0);
 
   // Load the connected wallet's vaults. Each run owns a `cancelled` flag that
   // its cleanup flips, so a slow response for the previous wallet can never
@@ -74,26 +79,23 @@ export function useDashboardData(address: string | null): DashboardDataState {
     setFullVaults(NO_ACCEPTED_VAULTS);
     setActivity(NO_ACTIVITY);
     setDeadlines(NO_DEADLINES);
-    setStats(null);
 
     (async () => {
       // The API has no ?verifier= yet: fetch creator-scoped vaults plus the full
       // list, then pick out vaults this address verifies client-side.
-      const [created, all, creatorStats] = await Promise.all([
+      const [created, all] = await Promise.all([
         listVaults({ creator: address }),
         listVaults(),
-        getStats({ creator: address }).catch(() => null),
       ]);
       const mine = mergeUserVaults(created, all, address);
       const txs = await listTransactionsForVaults(mine).catch(() => []);
-      return { mine, txs, creatorStats };
+      return { mine, txs };
     })()
-      .then(({ mine, txs, creatorStats }) => {
+      .then(({ mine, txs }) => {
         if (cancelled) return;
         const safePreviews = sortActiveFirst(toSafePreviews(mine));
         setFullVaults(mine as AcceptedVault[]);
         setVaults(safePreviews);
-        setStats(creatorStats);
         // Fixtures are used for offline mode only.
         setActivity(isApiEnabled() ? deriveActivity(txs, mine) : ACTIVITY);
         setDeadlines(isApiEnabled() ? deriveDeadlines(mine) : DEADLINES);
@@ -115,17 +117,64 @@ export function useDashboardData(address: string | null): DashboardDataState {
     };
   }, [address, retryCount]);
 
+  // Load creator summary stats independently so a stats failure surfaces an
+  // inline alert without blocking vaults, activity, or deadlines.
+  useEffect(() => {
+    if (!address) {
+      setStats(null);
+      setStatsFailed(false);
+      setStatsLoadedFor(null);
+      return;
+    }
+    let cancelled = false;
+    setStats(null);
+    setStatsFailed(false);
+    setStatsLoadedFor(null);
+
+    getStats({ creator: address })
+      .then((creatorStats) => {
+        if (cancelled) return;
+        setStats(creatorStats);
+        setStatsFailed(false);
+        setStatsLoadedFor(address);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        logger.warn("[dashboard] stats_load_failed", {
+          code: "unavailable" satisfies VaultLoadFailureCode,
+          attempt: statsRetryCount + 1,
+        });
+        setStats(null);
+        setStatsFailed(true);
+        setStatsLoadedFor(address);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [address, statsRetryCount]);
+
   const retry = useCallback(() => {
     setRetryCount((c) => c + 1);
   }, []);
 
-  useOnRecovered(retry);
+  const retryStats = useCallback(() => {
+    setStatsRetryCount((c) => c + 1);
+  }, []);
+
+  const handleRecovered = useCallback(() => {
+    setRetryCount((c) => c + 1);
+    setStatsRetryCount((c) => c + 1);
+  }, []);
+
+  useOnRecovered(handleRecovered);
 
   // INVARIANT: wallet-derived state is surfaced only in the "data" state AND
   // only for the wallet it was loaded for. Gating at render time means the
   // summary cards can never contradict the vault list or show a previous
   // wallet's data during a switch.
   const isCurrent = address !== null && loadedFor === address;
+  const isStatsCurrent = address !== null && statsLoadedFor === address;
   const showData = vaultStatus === "data" && isCurrent;
   const viewStatus: DashboardVaultStatus = isCurrent ? vaultStatus : "loading";
 
@@ -133,14 +182,16 @@ export function useDashboardData(address: string | null): DashboardDataState {
     status: viewStatus,
     loading: viewStatus === "loading",
     error: viewStatus === "error",
+    statsError: isStatsCurrent && statsFailed,
     data: {
       vaults: showData ? vaults : NO_VAULTS,
       fullVaults: showData ? fullVaults : NO_ACCEPTED_VAULTS,
       activity: showData ? activity : NO_ACTIVITY,
       deadlines: showData ? deadlines : NO_DEADLINES,
-      stats: showData ? stats : null,
+      stats: showData && isStatsCurrent ? stats : null,
       rejectedCount: showData ? rejectedCount : 0,
     },
     retry,
+    retryStats,
   };
 }
