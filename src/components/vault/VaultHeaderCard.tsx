@@ -13,7 +13,6 @@ import {
 import { formatUsdc } from "../../utils/format";
 import { createVaultPrefillFromVault } from "../../utils/vaultPrefill";
 import {
-  isApiMode,
   type VaultAction,
   type VaultActionAuth,
 } from "../../utils/vaultState";
@@ -113,16 +112,14 @@ export function VaultHeaderCard({
                     onClick={() => onActionClick("validate_milestone")}
                   />
                 )}
-                {!isApiMode() && (
-                  <ActionButton
-                    label={t("vault.detail.extend")}
-                    color="var(--warning)"
-                    action="extend_deadline"
-                    auth={authResults.extend_deadline}
-                    disabled={isVaultActionPending}
-                    onClick={() => onActionClick("extend_deadline")}
-                  />
-                )}
+                <ActionButton
+                  label={t("vault.detail.extend")}
+                  color="var(--warning)"
+                  action="extend_deadline"
+                  auth={authResults.extend_deadline}
+                  disabled={isVaultActionPending}
+                  onClick={() => onActionClick("extend_deadline")}
+                />
                 <ActionButton
                   label={t("vault.detail.cancel")}
                   color="var(--danger)"
@@ -161,11 +158,6 @@ export function VaultHeaderCard({
             {t("vault.detail.limited", { reason: formatVaultActionDenyReason(t, authResults.extend_deadline.reasons[0], "extend_deadline") })}
           </Text>
         )}
-      {walletAddress && isActive && isApiMode() && (
-        <Text role="caption" as="p" className="vault-header__notice">
-          {t("vault.detail.apiDeadline")}
-        </Text>
-      )}
     </VaultCard>
   );
 }

@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { ApiError } from "../../services/api";
-import { GENERIC_ACTION_ERROR, mapActionError } from "../mapActionError";
+import {
+  GENERIC_ACTION_ERROR,
+  mapActionError,
+  mapActionErrorOutcome,
+} from "../mapActionError";
 
 describe("mapActionError", () => {
   it.each([
@@ -37,5 +41,15 @@ describe("mapActionError", () => {
     },
   ])("$name", ({ input, expected }) => {
     expect(mapActionError(input)).toBe(expected);
+  });
+
+  it("maps 409 on extend_deadline to a typed conflict outcome", () => {
+    expect(mapActionErrorOutcome(new ApiError("Conflict", 409), "extend_deadline")).toEqual({
+      kind: "conflict",
+      messageKey: "vault.detail.submitConflict",
+    });
+    expect(mapActionError(new ApiError("Conflict", 409), "extend_deadline")).toBe(
+      "This vault changed since you opened it.",
+    );
   });
 });

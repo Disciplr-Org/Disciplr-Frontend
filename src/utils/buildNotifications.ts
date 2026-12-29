@@ -15,6 +15,7 @@ const ACTIVITY_TYPES: Partial<Record<
   release: { type: "funds_released", category: "funds", title: "Funds Released", verb: "released funds", urgent: false },
   redirect: { type: "funds_redirected", category: "funds", title: "Funds Redirected", verb: "redirected funds", urgent: true },
   cancel: { type: "vault_cancelled", category: "vault", title: "Vault Cancelled", verb: "was cancelled", urgent: false },
+  extend: { type: "vault_deadline_extended", category: "vault", title: "Deadline Extended", verb: "deadline was extended", urgent: false },
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -66,7 +67,9 @@ export function buildNotifications(
       ? `Vault '${item.vault}' was created.`
       : mapping.type === "milestone_validated"
         ? `A milestone in '${item.vault}' was validated.`
-        : `The '${item.vault}' vault ${mapping.verb}${amount}.`;
+        : mapping.type === "vault_deadline_extended"
+          ? `The '${item.vault}' vault deadline was extended.`
+          : `The '${item.vault}' vault ${mapping.verb}${amount}.`;
 
     notifications.set(`activity:${item.id}`, {
       id: `activity:${item.id}`,

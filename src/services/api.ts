@@ -352,7 +352,7 @@ export function isApiTimelineEvent(raw: unknown): raw is ApiTimelineEvent {
 export interface ApiVault {
   id: string; name?: string; creator: string; amount: string; status: string; startDate: string; endDate: string;
   verifier: string; successDestination: string; failureDestination: string; createdAt: string; updatedAt: string;
-  milestones: ApiMilestone[]; activity?: ApiActivity[]; cancelledAt?: string;
+  milestones: ApiMilestone[]; activity?: ApiActivity[]; cancelledAt?: string; revision?: string;
 }
 
 export function parseApiVault(raw: unknown): ParseResult<ApiVault> {
@@ -385,6 +385,9 @@ export function parseApiVault(raw: unknown): ParseResult<ApiVault> {
   if (!isNonEmptyString(raw.createdAt)) issues.push("Vault createdAt must be a non-empty string.");
   if (raw.updatedAt !== undefined && typeof raw.updatedAt !== "string") {
     issues.push("Vault updatedAt must be a string when present.");
+  }
+  if (raw.revision !== undefined && raw.revision !== null && typeof raw.revision !== "string") {
+    issues.push("Vault revision must be a string when present.");
   }
 
   const milestones: ApiMilestone[] = [];
@@ -440,6 +443,7 @@ export function parseApiVault(raw: unknown): ParseResult<ApiVault> {
       milestones,
       ...(activity !== undefined ? { activity } : {}),
       ...(typeof raw.cancelledAt === "string" ? { cancelledAt: raw.cancelledAt } : {}),
+      ...(isNonEmptyString(raw.revision) ? { revision: raw.revision } : {}),
     },
   };
 }
@@ -1057,6 +1061,11 @@ export function toVault(v: ApiVault): Vault {
   const status: VaultStatus = VALID_VAULT_STATUSES.has(v.status)
     ? (v.status as VaultStatus)
     : "active";
+  const revision = isNonEmptyString(v.revision)
+    ? v.revision
+    : isNonEmptyString(v.updatedAt)
+      ? v.updatedAt
+      : undefined;
   return {
     id: v.id,
     name: v.name || `Vault ${v.id}`,
@@ -1074,6 +1083,7 @@ export function toVault(v: ApiVault): Vault {
     milestones,
     transactions: (Array.isArray(v.activity) ? v.activity : []).map(toTx),
     ...(v.cancelledAt ? { cancelledAt: v.cancelledAt } : {}),
+    ...(revision ? { revision } : {}),
   };
 }
 
@@ -1360,6 +1370,35 @@ export async function apiCancelVault(vaultId: string): Promise<void> {
   await request(`/vaults/${encodeURIComponent(vaultId)}/cancel`, {
     method: "POST",
   });
+}
+
+export interface VaultUpdatePatch {
+  endDate?: string;
+}
+
+/**
+ * Updates mutable vault fields (such as extending `endDate`) using optimistic
+ * concurrency via the `X-Vault-Revision` header. Returns 409 on stale revision.
+ */
+export async function apiUpdateVault(
+  id: string,
+  revision: string,
+  patch: VaultUpdatePatch,
+): Promise<Vault> {
+  if (!isApiEnabled()) throw new ApiError("API not configured", 0);
+  const endpoint = `/vaults/${encodeURIComponent(id)}`;
+  const raw = await request<unknown>(endpoint, {
+    method: "PATCH",
+    headers: {
+      "X-Vault-Revision": revision,
+    },
+    body: JSON.stringify(patch),
+  });
+  const parsed = parseApiVault(raw);
+  if (!parsed.ok) {
+    throw invalidResponseError(endpoint, parsed.issues);
+  }
+  return toVault(parsed.value);
 }
 
 export async function apiListPendingValidations(): Promise<ValidationTask[]> {

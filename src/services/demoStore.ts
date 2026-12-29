@@ -456,6 +456,80 @@ export function demoCancelVault(
 }
 
 /**
+ * Extends the deadline of a demo vault.
+ * Validates that the vault is active and that the new deadline is strictly
+ * later than the current deadline and every pending milestone's due date.
+ * Updates the vault deadline and revision in the overlay store and records an
+ * `extend` activity entry so timelines and notifications reflect the change.
+ */
+export function demoExtendDeadline(
+  vaultId: string,
+  newDeadline: string,
+  actor: string,
+  baseVault?: Vault,
+): Vault {
+  const store = getDemoStore();
+  const vault = store.vaults[vaultId] || (baseVault?.id === vaultId ? baseVault : undefined);
+  if (!vault) {
+    throw new Error("Vault not found.");
+  }
+
+  if (vault.status !== "active" && vault.status !== "pending_validation") {
+    throw new Error("Vault is not active.");
+  }
+
+  const parsedNew = new Date(newDeadline);
+  if (!Number.isFinite(parsedNew.getTime())) {
+    throw new Error("A valid new deadline is required.");
+  }
+  const newMs = parsedNew.getTime();
+  const currentMs = new Date(vault.deadline).getTime();
+  if (Number.isFinite(currentMs) && newMs <= currentMs) {
+    throw new Error("New deadline must be later than the current deadline.");
+  }
+
+  for (const milestone of vault.milestones) {
+    if (milestone.status !== "pending" || !milestone.dueDate) continue;
+    const dueMs = new Date(milestone.dueDate).getTime();
+    if (Number.isFinite(dueMs) && newMs <= dueMs) {
+      throw new Error("New deadline must be later than every pending milestone due date.");
+    }
+  }
+
+  const now = new Date().toISOString();
+  const nextDeadline = parsedNew.toISOString();
+  const extendHash = `demohashext${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+  const activityRecord: VaultActivityRecord = {
+    id: `tx_${vault.id}_extend_${Date.now()}`,
+    type: "extend",
+    vaultId: vault.id,
+    vault: vault.name,
+    amount: 0,
+    fee: 0,
+    block: 1_000_000 + Math.floor(Date.now() / 5000) % 1_000_000,
+    hash: extendHash,
+    status: "confirmed",
+    from: actor,
+    to: vault.creatorAddress,
+    timestamp: new Date(now),
+    memo: `Extended deadline to ${nextDeadline}`,
+  };
+
+  const updatedVault: Vault = {
+    ...vault,
+    deadline: nextDeadline,
+    revision: now,
+  };
+
+  store.vaults[vaultId] = updatedVault;
+  store.activity.unshift(activityRecord);
+  saveDemoStore(store);
+
+  return updatedVault;
+}
+
+/**
  * Merges demo overlay vaults over live reads.
  * Overlay vaults take precedence over any live vault with the same ID,
  * and newly created demo vaults are prepended.

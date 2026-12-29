@@ -18,6 +18,7 @@ import { MASTER_ACTIVITY } from "../fixtures/transactions";
 import { initialPending, initialHistory } from "../fixtures/validations";
 import { cached, invalidate, type CacheOptions } from "./queryCache";
 import {
+  isValidIsoTimestamp,
   isValidVaultRouteId,
   isValidStellarAddress,
   isVaultAction,
@@ -33,6 +34,7 @@ import {
   apiGetVault,
   apiGetVaultTimeline,
   apiCreateVault,
+  apiUpdateVault,
   apiValidateNextMilestone,
   apiCancelVault,
   apiListPendingValidations,
@@ -64,6 +66,7 @@ import {
   demoCreateVault,
   demoValidateMilestone,
   demoCancelVault,
+  demoExtendDeadline,
   mergeDemoVaults,
   mergeDemoActivity,
   isDemoId,
@@ -211,7 +214,7 @@ export type { ApiTimelineEvent, ApiTimelineEventLabel } from "./api";
 // data that is specific to the VaultTransactions explorer view.
 export interface VaultActivityRecord {
   id: string;
-  type: "create" | "validate" | "release" | "redirect" | "cancel" | "unknown";
+  type: "create" | "validate" | "release" | "redirect" | "cancel" | "extend" | "unknown";
   vaultId?: string;
   vault: string;
   amount: number;
@@ -644,6 +647,13 @@ export async function createVault(vaultData: {
   return createVaultOffline(vaultData);
 }
 
+export interface SubmitVaultActionOptions {
+  /** New UTC ISO deadline for `extend_deadline`. */
+  newDeadline?: string;
+  /** Vault revision token sent via `X-Vault-Revision` for `extend_deadline`. */
+  revision?: string;
+}
+
 /**
  * Submit a sensitive vault action (validate milestone / extend deadline /
  * cancel vault).
@@ -654,7 +664,12 @@ export async function createVault(vaultData: {
  * two on-chain transactions from one confirmation.
  */
 const submitVaultActionRunner = createSingleFlightRunner(
-  async (action: VaultAction, vaultId: string, actor: string): Promise<void> => {
+  async (
+    action: VaultAction,
+    vaultId: string,
+    actor: string,
+    options?: SubmitVaultActionOptions,
+  ): Promise<void> => {
     if (!isVaultAction(action)) {
       throw new Error("Unknown vault action.");
     }
@@ -685,10 +700,31 @@ const submitVaultActionRunner = createSingleFlightRunner(
         demoCancelVault(vaultId, actingAddress, baseVault);
         return;
       }
-      throw new Error("Extending a deadline is not supported by the demo sandbox.");
+      if (action === "extend_deadline") {
+        const newDeadline = options?.newDeadline;
+        if (!newDeadline || !isValidIsoTimestamp(newDeadline)) {
+          throw new Error("A valid new deadline is required.");
+        }
+        demoExtendDeadline(vaultId, newDeadline, actingAddress, baseVault);
+        invalidateVaultCaches(vaultId);
+        return;
+      }
     }
 
     if (isApiEnabled()) {
+      if (action === "extend_deadline") {
+        const newDeadline = options?.newDeadline;
+        if (!newDeadline || !isValidIsoTimestamp(newDeadline)) {
+          throw new Error("A valid new deadline is required.");
+        }
+        // Send the revision captured when the user opened the vault so the
+        // server can reject stale edits with 409 instead of silently overwriting.
+        await apiUpdateVault(vaultId, options?.revision ?? "", {
+          endDate: newDeadline,
+        });
+        invalidateVaultCaches(vaultId);
+        return;
+      }
       const vault = await apiGetVault(vaultId);
       if (!vault) throw new Error("Vault not found.");
       if (vault.status !== "active" && vault.status !== "pending_validation") {
@@ -704,16 +740,30 @@ const submitVaultActionRunner = createSingleFlightRunner(
         invalidateVaultCaches(vaultId);
         return;
       }
-      throw new Error("Extending a deadline is not supported by the demo API.");
     }
-    if (!lookupVaultSafe(MASTER_VAULTS, vaultId)) {
+    const offlineVault = lookupVaultSafe(MASTER_VAULTS, vaultId);
+    if (!offlineVault) {
       throw new Error("Vault not found.");
     }
     if (action === "validate_milestone") {
-      const vault = lookupVaultSafe(MASTER_VAULTS, vaultId);
-      if (vault && vault.status !== "active" && vault.status !== "pending_validation") {
+      if (offlineVault.status !== "active" && offlineVault.status !== "pending_validation") {
         throw new Error("Vault is not active.");
       }
+    }
+    if (action === "extend_deadline") {
+      const newDeadline = options?.newDeadline;
+      if (!newDeadline || !isValidIsoTimestamp(newDeadline)) {
+        throw new Error("A valid new deadline is required.");
+      }
+      if (offlineVault.status !== "active" && offlineVault.status !== "pending_validation") {
+        throw new Error("Vault is not active.");
+      }
+      MASTER_VAULTS[vaultId] = {
+        ...offlineVault,
+        deadline: new Date(newDeadline).toISOString(),
+        revision: new Date().toISOString(),
+      };
+      invalidateVaultCaches(vaultId);
     }
     return;
   },

@@ -219,4 +219,78 @@ describe("vaultService demo sandbox routing", () => {
       import.meta.env.VITE_API = originalApi;
     }
   });
+
+  it("extends a demo vault deadline in the overlay without calling fetch", async () => {
+    const fetchSpy = vi.fn();
+    global.fetch = fetchSpy;
+    setDemoMode(true);
+
+    const vault = await createVault({
+      name: "Demo Extend Vault",
+      amount: 100,
+      currency: "USDC",
+      deadline: "2026-12-01T00:00:00.000Z",
+      creatorAddress: TEST_ADDRESS,
+      verifierAddress: TEST_ADDRESS,
+      successAddress: TEST_ADDRESS,
+      failureAddress: TEST_ADDRESS,
+      milestones: [{ title: "M1" }],
+    });
+
+    const nextDeadline = "2026-12-15T00:00:00.000Z";
+    await submitVaultAction("extend_deadline", vault.id, TEST_ADDRESS, {
+      newDeadline: nextDeadline,
+    });
+
+    const updated = await getVault(vault.id);
+    expect(updated?.deadline).toBe(nextDeadline);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("patches /vaults/:id with X-Vault-Revision when extending a deadline in API mode", async () => {
+    const nextDeadline = "2027-01-15T00:00:00.000Z";
+    const apiVault = {
+      id: "v-real-extend",
+      name: "Real Extend Vault",
+      creator: TEST_ADDRESS,
+      verifier: TEST_ADDRESS,
+      amount: "250",
+      status: "active",
+      startDate: "2026-01-01T00:00:00.000Z",
+      endDate: nextDeadline,
+      successDestination: TEST_ADDRESS,
+      failureDestination: TEST_ADDRESS,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      revision: "rev-2",
+      milestones: [],
+      activity: [],
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ data: apiVault }),
+    });
+    global.fetch = fetchMock;
+
+    setDemoMode(false);
+    const originalApi = import.meta.env.VITE_API;
+    import.meta.env.VITE_API = "https://api.disciplr.example";
+
+    try {
+      await submitVaultAction("extend_deadline", apiVault.id, TEST_ADDRESS, {
+        newDeadline: nextDeadline,
+        revision: "rev-1",
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe(`https://api.disciplr.example/vaults/${apiVault.id}`);
+      expect(init.method).toBe("PATCH");
+      expect((init.headers as Record<string, string>)["X-Vault-Revision"]).toBe("rev-1");
+      expect(JSON.parse(String(init.body))).toEqual({ endDate: nextDeadline });
+    } finally {
+      import.meta.env.VITE_API = originalApi;
+    }
+  });
 });

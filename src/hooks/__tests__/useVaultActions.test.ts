@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { useVaultActions } from "../useVaultActions";
+import { ApiError } from "../../services/api";
 import { submitVaultAction } from "../../services/vaultService";
 import { MASTER_VAULTS } from "../../fixtures/vaults";
 
@@ -77,5 +78,74 @@ describe("useVaultActions", () => {
 
     expect(message).toMatch(/returned to you as the vault creator/i);
     expect(message).not.toMatch(/failure destination/i);
+  });
+
+  it("submits extend_deadline with the vault revision and refreshes on success", async () => {
+    mockSubmitVaultAction.mockResolvedValueOnce(undefined);
+    const onChanged = vi.fn();
+    const versionedVault = { ...vault, revision: "rev-7" };
+    const newDeadline = "2027-01-15T12:00:00.000Z";
+
+    const { result } = renderHook(() =>
+      useVaultActions(versionedVault, {
+        walletAddress: versionedVault.creatorAddress,
+        walletNetwork: "TESTNET",
+        onChanged,
+      }),
+    );
+
+    act(() => {
+      result.current.handleActionClick("extend_deadline");
+    });
+
+    await act(async () => {
+      await result.current.handleExtendDeadlineConfirm(newDeadline);
+    });
+
+    expect(mockSubmitVaultAction).toHaveBeenCalledWith(
+      "extend_deadline",
+      versionedVault.id,
+      versionedVault.creatorAddress,
+      { newDeadline, revision: "rev-7" },
+    );
+    expect(result.current.activeAction).toBeNull();
+    expect(result.current.actionConflict).toBe(false);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces a typed conflict state on 409 and reloads when requested", async () => {
+    mockSubmitVaultAction.mockRejectedValueOnce(new ApiError("Stale revision", 409));
+    const onChanged = vi.fn().mockResolvedValue(undefined);
+    const versionedVault = { ...vault, revision: "rev-stale" };
+
+    const { result } = renderHook(() =>
+      useVaultActions(versionedVault, {
+        walletAddress: versionedVault.creatorAddress,
+        walletNetwork: "TESTNET",
+        onChanged,
+      }),
+    );
+
+    act(() => {
+      result.current.handleActionClick("extend_deadline");
+    });
+
+    await act(async () => {
+      await result.current.handleExtendDeadlineConfirm("2027-01-15T12:00:00.000Z");
+    });
+
+    expect(result.current.activeAction).toBe("extend_deadline");
+    expect(result.current.actionConflict).toBe(true);
+    expect(result.current.actionError).toBe("This vault changed since you opened it.");
+    expect(onChanged).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.handleConflictReload();
+    });
+
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(result.current.actionConflict).toBe(false);
+    expect(result.current.actionError).toBeNull();
+    expect(result.current.activeAction).toBe("extend_deadline");
   });
 });

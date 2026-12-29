@@ -268,6 +268,10 @@ export function validateVaultResponse(value: unknown): VaultValidationResult {
     }
   }
 
+  if (value.revision !== undefined && typeof value.revision !== "string") {
+    issues.push("Vault revision must be a string when present.");
+  }
+
   if (!Array.isArray(value.milestones)) {
     issues.push("Vault milestones must be an array.");
   } else {
@@ -621,16 +625,17 @@ export interface VaultActionAuth {
 const SETTLED_STATUSES: readonly VaultStatus[] = ["completed", "failed", "cancelled"];
 
 /** Data-driven role rules. API mode matches the server: the verifier
- *  validates milestones, and cancellation is a creator action
- *  (`POST /vaults/:id/cancel` is creator/admin only). Offline mode retains
- *  the historical creator-or-verifier behaviour for fixture demos. */
+ *  validates milestones, and the creator may extend the deadline
+ *  (`PATCH /vaults/:id`) or cancel the vault (`POST /vaults/:id/cancel`).
+ *  Offline mode retains the historical creator-or-verifier behaviour for
+ *  fixture demos. */
 export const VAULT_ACTION_ROLES: Record<
   VaultActionMode,
   Record<VaultAction, readonly VaultActionRole[]>
 > = {
   api: {
     validate_milestone: ["verifier"],
-    extend_deadline: [],
+    extend_deadline: ["creator"],
     cancel_vault: ["creator"],
   },
   offline: {

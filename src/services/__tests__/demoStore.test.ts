@@ -4,6 +4,7 @@ import {
   demoCreateVault,
   demoValidateMilestone,
   demoFailVault,
+  demoExtendDeadline,
   mergeDemoVaults,
   mergeDemoActivity,
   resetDemoStore,
@@ -237,5 +238,42 @@ describe("demoStore", () => {
     expect(vault.name).toBe("In-Memory Vault");
     const store = getDemoStore();
     expect(store.vaults[vault.id]).toBeDefined();
+  });
+
+  it("extends a demo vault deadline, bumps revision, and emits an extend activity entry", () => {
+    const vault = demoCreateVault({
+      name: "Extendable Vault",
+      amount: 300,
+      currency: "USDC",
+      deadline: "2027-12-01T12:00:00.000Z",
+      creatorAddress: TEST_ADDRESS,
+      successAddress: TEST_ADDRESS,
+      failureAddress: TEST_ADDRESS,
+      milestones: [
+        { title: "Milestone 1", dueDate: "2027-12-05T12:00:00.000Z" },
+      ],
+    });
+
+    expect(() =>
+      demoExtendDeadline(vault.id, "2027-11-30T12:00:00.000Z", TEST_ADDRESS),
+    ).toThrow(/later than the current deadline/i);
+
+    expect(() =>
+      demoExtendDeadline(vault.id, "2027-12-04T12:00:00.000Z", TEST_ADDRESS),
+    ).toThrow(/pending milestone/i);
+
+    const nextDeadline = "2027-12-20T12:00:00.000Z";
+    const extended = demoExtendDeadline(vault.id, nextDeadline, TEST_ADDRESS);
+
+    expect(extended.deadline).toBe(nextDeadline);
+    expect(extended.revision).toBeTruthy();
+
+    const store = getDemoStore();
+    expect(store.vaults[vault.id].deadline).toBe(nextDeadline);
+    expect(store.activity[0]).toMatchObject({
+      type: "extend",
+      vaultId: vault.id,
+      vault: "Extendable Vault",
+    });
   });
 });

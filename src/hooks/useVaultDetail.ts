@@ -52,7 +52,7 @@ export type VaultTimelineSource = "loading" | "api" | "derived";
 
 export interface UseVaultDetailResult {
   view: VaultDetailView;
-  retry: () => void;
+  retry: () => Promise<void>;
   /** Server timeline events, or null when the derived fallback must be used. */
   timeline: ApiTimelineEvent[] | null;
   timelineSource: VaultTimelineSource;
@@ -69,7 +69,9 @@ export function useVaultDetail(id: string | undefined): UseVaultDetailResult {
   const fetcher = useCallback(async (): Promise<FetchedVault> => {
     // Only called when enabled (valid id); guard keeps the narrowing honest.
     if (!id) return { kind: "not-found" };
-    const raw = await getVault(id);
+    // `useCachedQuery` already owns caching for `vault:${id}`; bypass the
+    // service cache so forced refetches (e.g. 409 conflict reload) hit the API.
+    const raw = await getVault(id, { force: true });
     if (raw === undefined) {
       return { kind: "not-found" };
     }
@@ -92,7 +94,7 @@ export function useVaultDetail(id: string | undefined): UseVaultDetailResult {
   }, [id]);
 
   const { data, error, status, refetch } = useCachedQuery<FetchedVault>(
-    valid ? `vault:${id}` : null,
+    valid ? `vault:${id}:detail` : null,
     fetcher,
     { enabled: valid },
   );
@@ -107,13 +109,12 @@ export function useVaultDetail(id: string | undefined): UseVaultDetailResult {
     { enabled: valid },
   );
 
-  const refetchVault = useCallback(() => {
-    void refetch();
+  const refetchVault = useCallback(async () => {
+    await refetch();
   }, [refetch]);
 
-  const retry = useCallback(() => {
-    void refetchVault();
-    void refetchTimeline();
+  const retry = useCallback(async () => {
+    await Promise.all([refetchVault(), refetchTimeline()]);
   }, [refetchVault, refetchTimeline]);
 
   if (!valid) {

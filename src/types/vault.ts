@@ -89,6 +89,8 @@ export interface Vault {
   transactions: VaultTransaction[];
   /** Set by the API once a vault is cancelled by its creator. */
   cancelledAt?: string;
+  /** Optimistic concurrency revision from the API (or updatedAt fallback) for PATCH requests. */
+  revision?: string;
 }
 
 /**

@@ -9,6 +9,7 @@ import { useVaultActions } from "../../hooks/useVaultActions";
 import type { VaultTimelineSource } from "../../hooks/useVaultDetail";
 import type { ApiTimelineEvent } from "../../services/vaultService";
 import type { Vault } from "../../types/vault";
+import { ExtendDeadlineModal } from "./ExtendDeadlineModal";
 import { NetworkFooterBanner } from "./NetworkFooterBanner";
 import { VaultCard } from "./VaultCard";
 import { VaultHeaderCard } from "./VaultHeaderCard";
@@ -25,7 +26,7 @@ export interface VaultDetailContentProps {
   timeline: ApiTimelineEvent[] | null;
   /** Which source the timeline card renders (API events or derived stages). */
   timelineSource: VaultTimelineSource;
-  onChanged?: () => void;
+  onChanged?: () => void | Promise<void>;
 }
 
 export function VaultDetailContent({
@@ -42,12 +43,16 @@ export function VaultDetailContent({
     activeAction,
     activeActionConfig,
     isSubmitting,
+    isReloading,
     isVaultActionPending,
     actionError,
+    actionConflict,
     authResults,
     handleActionClick,
     handleModalClose,
     handleActionConfirm,
+    handleExtendDeadlineConfirm,
+    handleConflictReload,
   } = useVaultActions(vault, { walletAddress, walletNetwork, onChanged });
 
   const isActive =
@@ -104,7 +109,19 @@ export function VaultDetailContent({
         contractAddress={vault.contractAddress}
       />
 
-      {activeAction && activeActionConfig && (
+      {activeAction === "extend_deadline" ? (
+        <ExtendDeadlineModal
+          isOpen
+          vault={vault}
+          isSubmitting={isSubmitting}
+          isReloading={isReloading}
+          error={actionError}
+          isConflict={actionConflict}
+          onClose={handleModalClose}
+          onSubmit={handleExtendDeadlineConfirm}
+          onReload={handleConflictReload}
+        />
+      ) : activeAction && activeActionConfig ? (
         <>
           {actionError && (
             <div role="alert" className="vault-alert vault-alert--spaced-top">
@@ -119,7 +136,7 @@ export function VaultDetailContent({
             isSubmitting={isSubmitting}
           />
         </>
-      )}
+      ) : null}
     </div>
   );
 }

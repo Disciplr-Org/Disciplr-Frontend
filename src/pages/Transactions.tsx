@@ -70,6 +70,7 @@ const TYPE_KEYS: Record<VaultActivityRecord["type"], `tx.type.${VaultActivityRec
   release: "tx.type.release",
   redirect: "tx.type.redirect",
   cancel: "tx.type.cancel",
+  extend: "tx.type.extend",
   unknown: "tx.type.unknown",
 };
 

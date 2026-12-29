@@ -11,7 +11,7 @@ import {
   type VaultActionAuth,
 } from "../utils/vaultState";
 import type { Vault } from "../types/vault";
-import { mapActionErrorKey } from "./mapActionError";
+import { mapActionErrorOutcome } from "./mapActionError";
 
 export interface VaultActionModalConfig {
   title: string;
@@ -44,19 +44,23 @@ export const VAULT_ACTION_CONFIG: Record<VaultAction, Record<keyof VaultActionMo
 export interface UseVaultActionsOptions {
   walletAddress: string | null;
   walletNetwork: WalletNetwork | null;
-  onChanged?: () => void;
+  onChanged?: () => void | Promise<void>;
 }
 
 export interface UseVaultActionsResult {
   activeAction: VaultAction | null;
   activeActionConfig: VaultActionModalConfig | null;
   isSubmitting: boolean;
+  isReloading: boolean;
   isVaultActionPending: boolean;
   actionError: string | null;
+  actionConflict: boolean;
   authResults: Record<VaultAction, VaultActionAuth>;
   handleActionClick: (action: VaultAction) => void;
   handleModalClose: () => void;
   handleActionConfirm: () => Promise<void>;
+  handleExtendDeadlineConfirm: (newDeadlineIso: string) => Promise<void>;
+  handleConflictReload: () => Promise<void>;
 }
 
 export function useVaultActions(
@@ -66,7 +70,9 @@ export function useVaultActions(
   const t = useT();
   const [activeAction, setActiveAction] = useState<VaultAction | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isReloading, setIsReloading] = useState(false);
   const [actionError, setActionError] = useState<MessageKey | null>(null);
+  const [actionConflict, setActionConflict] = useState(false);
 
   const authResults = useMemo(() => {
     const results = {} as Record<VaultAction, VaultActionAuth>;
@@ -85,34 +91,80 @@ export function useVaultActions(
 
   const handleActionClick = useCallback(
     (action: VaultAction) => {
-      if (isSubmitting) return;
+      if (isSubmitting || isReloading) return;
       setActiveAction(action);
       setActionError(null);
+      setActionConflict(false);
     },
-    [isSubmitting],
+    [isSubmitting, isReloading],
   );
 
   const handleModalClose = useCallback(() => {
-    if (isSubmitting) return;
+    if (isSubmitting || isReloading) return;
     setActiveAction(null);
     setActionError(null);
-  }, [isSubmitting]);
+    setActionConflict(false);
+  }, [isSubmitting, isReloading]);
 
   const handleActionConfirm = useCallback(async () => {
-    if (!activeAction || !walletAddress || isSubmitting) return;
+    if (!activeAction || activeAction === "extend_deadline" || !walletAddress || isSubmitting) {
+      return;
+    }
 
     setActionError(null);
+    setActionConflict(false);
     setIsSubmitting(true);
     try {
       await submitVaultAction(activeAction, vault.id, walletAddress);
       setActiveAction(null);
-      onChanged?.();
+      await onChanged?.();
     } catch (err) {
-      setActionError(mapActionErrorKey(err));
+      const outcome = mapActionErrorOutcome(err, activeAction);
+      setActionError(outcome.messageKey);
+      setActionConflict(outcome.kind === "conflict");
     } finally {
       setIsSubmitting(false);
     }
   }, [activeAction, walletAddress, isSubmitting, vault.id, onChanged]);
+
+  const handleExtendDeadlineConfirm = useCallback(
+    async (newDeadlineIso: string) => {
+      if (activeAction !== "extend_deadline" || !walletAddress || isSubmitting) {
+        return;
+      }
+
+      setActionError(null);
+      setActionConflict(false);
+      setIsSubmitting(true);
+      try {
+        await submitVaultAction("extend_deadline", vault.id, walletAddress, {
+          newDeadline: newDeadlineIso,
+          revision: vault.revision ?? "",
+        });
+        setActiveAction(null);
+        await onChanged?.();
+      } catch (err) {
+        const outcome = mapActionErrorOutcome(err, "extend_deadline");
+        setActionError(outcome.messageKey);
+        setActionConflict(outcome.kind === "conflict");
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [activeAction, walletAddress, isSubmitting, vault.id, vault.revision, onChanged],
+  );
+
+  const handleConflictReload = useCallback(async () => {
+    if (isSubmitting || isReloading) return;
+    setIsReloading(true);
+    try {
+      await onChanged?.();
+      setActionError(null);
+      setActionConflict(false);
+    } finally {
+      setIsReloading(false);
+    }
+  }, [isSubmitting, isReloading, onChanged]);
 
   return {
     activeAction,
@@ -122,11 +174,15 @@ export function useVaultActions(
       confirmLabel: t(VAULT_ACTION_CONFIG[activeAction].confirmLabel),
     } : null,
     isSubmitting,
-    isVaultActionPending: isSubmitting,
+    isReloading,
+    isVaultActionPending: isSubmitting || isReloading,
     actionError: actionError ? t(actionError) : null,
+    actionConflict,
     authResults,
     handleActionClick,
     handleModalClose,
     handleActionConfirm,
+    handleExtendDeadlineConfirm,
+    handleConflictReload,
   };
 }

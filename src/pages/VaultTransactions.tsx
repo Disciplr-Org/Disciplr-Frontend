@@ -33,12 +33,13 @@ import { exportTransactionsCsv, buildVaultTransactionsFilename } from "../utils/
 import type { Vault, VaultTransaction } from "../types/vault";
 import { InvalidIdView, NotFoundView } from "../components/vault/VaultStateViews";
 
-const TX_TYPE_KEYS: Record<string, "tx.type.create" | "tx.type.validate" | "tx.type.release" | "tx.type.redirect" | "tx.type.cancel" | "tx.type.unknown"> = {
+const TX_TYPE_KEYS: Record<string, "tx.type.create" | "tx.type.validate" | "tx.type.release" | "tx.type.redirect" | "tx.type.cancel" | "tx.type.extend" | "tx.type.unknown"> = {
   create: "tx.type.create",
   validate: "tx.type.validate",
   release: "tx.type.release",
   redirect: "tx.type.redirect",
   cancel: "tx.type.cancel",
+  extend: "tx.type.extend",
   unknown: "tx.type.unknown",
 };
 

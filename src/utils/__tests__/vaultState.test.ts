@@ -278,7 +278,8 @@ describe('evalVaultActionAuth reason codes', () => {
     expect(evaluate()).toEqual({ allowed: true, reasons: [] });
     expect(evaluate({ mode: 'api' })).toEqual({ allowed: false, reasons: ['verifier-only'] });
     expect(evaluate({ mode: 'api', walletAddress: ACCOUNT_B })).toEqual({ allowed: true, reasons: [] });
-    expect(evaluate({ action: 'extend_deadline', mode: 'api' }).reasons).toEqual(['unsupported']);
+    expect(evaluate({ action: 'extend_deadline', mode: 'api' })).toEqual({ allowed: true, reasons: [] });
+    expect(evaluate({ action: 'extend_deadline', mode: 'api', walletAddress: ACCOUNT_B }).reasons).toEqual(['creator-only']);
     expect(evaluate({ action: 'cancel_vault', walletAddress: ACCOUNT_B }).reasons).toEqual(['creator-only']);
     expect(evaluate({ walletAddress: CONTRACT_ADDRESS }).reasons).toEqual(['creator-or-verifier']);
   });
